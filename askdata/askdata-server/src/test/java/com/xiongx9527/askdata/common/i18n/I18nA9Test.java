@@ -128,4 +128,24 @@ class I18nA9Test {
         MockHttpServletRequest req = new MockHttpServletRequest();
         assertEquals(Locale.SIMPLIFIED_CHINESE, r.resolveLocale(req));
     }
+
+    @Test
+    void chineseVariantsMapToSupportedLocales() {
+        // 对齐 SQLBot c183d509：中文变体按完整 tag 映射，繁体不被误判为简体
+        AskdataLocaleResolver r = new AskdataLocaleResolver();
+        for (String tag : new String[]{"zh-Hant", "zh-HK", "zh-MO"}) {
+            MockHttpServletRequest req = new MockHttpServletRequest();
+            req.addHeader("Accept-Language", tag);
+            assertEquals(new Locale("zh", "TW"), r.resolveLocale(req), tag + " 应映射 zh-TW");
+        }
+        for (String tag : new String[]{"zh-Hans", "zh-SG"}) {
+            MockHttpServletRequest req = new MockHttpServletRequest();
+            req.addHeader("Accept-Language", tag);
+            assertEquals(Locale.SIMPLIFIED_CHINESE, r.resolveLocale(req), tag + " 应映射 zh-CN");
+        }
+        // 裸 zh 仍回退简体（SQLBot 默认）
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        req.addHeader("Accept-Language", "zh");
+        assertEquals(Locale.SIMPLIFIED_CHINESE, r.resolveLocale(req));
+    }
 }
