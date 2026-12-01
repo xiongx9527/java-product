@@ -1,7 +1,9 @@
 package com.xiongx9527.askdata.system.oauth;
 
 import cn.dev33.satoken.stp.StpUtil;
-import com.xiongx9527.fw.plus.common.ratelimit.RateLimit;
+import com.yomahub.akali.annotation.AkaliFallback;
+import com.yomahub.akali.enums.FlowGradeEnum;
+import com.yomahub.akali.strategy.AkaliFallbackContext;
 import com.xiongx9527.askdata.common.util.Rows;
 import com.xiongx9527.askdata.embedded.AssistantRepository;
 import com.xiongx9527.askdata.system.repository.UserRepository;
@@ -126,7 +128,7 @@ public class OAuthServerController {
     }
 
     /** POST /oauth/token：授权码换 access_token（client_secret 校验 + 限流防爆破）。 */
-    @RateLimit(count = 10, windowSec = 60, args = {"3"})
+    @AkaliFallback(grade = FlowGradeEnum.FLOW_GRADE_QPS, count = 10)
     @PostMapping(value = "/token", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> token(
             @RequestParam(value = "grant_type", required = false) String grantType,
@@ -162,6 +164,21 @@ public class OAuthServerController {
         body.put("expires_in", expiresIn);
         body.put("scope", entry.getScope() == null ? "" : entry.getScope());
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
+    }
+
+    /**
+     * token 端点的限流降级（akali @AkaliFallback 约定：原方法名 + Fallback）。
+     * QPS 超限时返回 429 + Retry-After，防 client_secret 爆破。
+     */
+    public ResponseEntity<Map<String, Object>> tokenFallback(
+            String grantType, String code, String redirectUri, String clientId,
+            String clientSecret, String authorization, AkaliFallbackContext context) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", "slow_down");
+        body.put("error_description", "请求过于频繁，请稍后重试");
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", "1")
+                .contentType(MediaType.APPLICATION_JSON).body(body);
     }
 
     /** GET /oauth/userinfo：Bearer token 换用户信息。 */
@@ -325,8 +342,9 @@ public class OAuthServerController {
                 + "setInterval(function(){if(done)return;var t=findToken();if(!t)return;"
                 + "fetch(confirmUrl,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},"
                 + "body:'token='+encodeURIComponent(t)}).then(function(r){return r.json();})"
-                + ".then(function(d){if(d&&d.code)finish(d.code,d.redirect_uri,d.state);"
-                + "else if(d&&d.error){document.getElementById('msg').textContent='授权失败：'+(d.error_description||d.error);}})"
+                + ".then(function(d){var p=(d&&d.data&&typeof d.data==='object')?d.data:d;"
+                + "if(p&&p.code&&typeof p.code==='string')finish(p.code,p.redirect_uri,p.state);"
+                + "else if(p&&p.error){document.getElementById('msg').textContent='授权失败：'+(p.error_description||p.error);}})"
                 + ".catch(function(){});},800);})();</script></body></html>";
     }
 

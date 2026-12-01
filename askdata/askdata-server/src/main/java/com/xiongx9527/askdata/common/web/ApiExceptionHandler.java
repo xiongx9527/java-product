@@ -5,8 +5,6 @@ import com.xiongx9527.askdata.common.util.Maps;
 import cn.dev33.satoken.exception.NotLoginException;
 import com.xiongx9527.fw.plus.common.debounce.DebounceBlockedException;
 import com.xiongx9527.fw.plus.common.debounce.DebounceProperties;
-import com.xiongx9527.fw.plus.common.ratelimit.RateLimitBlockedException;
-import com.xiongx9527.fw.plus.common.ratelimit.RateLimitProperties;
 import com.xiongx9527.askdata.common.web.Result;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -52,14 +50,10 @@ public class ApiExceptionHandler {
 
     private final DebounceProperties debounceProperties;
 
-    private final RateLimitProperties rateLimitProperties;
-
     public ApiExceptionHandler(com.xiongx9527.askdata.common.i18n.MessageResolver messageResolver,
-                             DebounceProperties debounceProperties,
-                             RateLimitProperties rateLimitProperties) {
+                             DebounceProperties debounceProperties) {
         this.messageResolver = messageResolver;
         this.debounceProperties = debounceProperties;
-        this.rateLimitProperties = rateLimitProperties;
     }
 
     @ExceptionHandler(BadRequestException.class)
@@ -115,23 +109,6 @@ public class ApiExceptionHandler {
                 ? detailOverride
                 : messageResolver.get("i18n_debounce.too_frequent",
                         Maps.of("seconds", String.valueOf(retryAfter)));
-        Result<Void> result = new Result<>();
-        result.code(429);
-        result.data(null);
-        result.setMsg(detail);
-        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                .header(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, allowedOrigin())
-                .header("Retry-After", String.valueOf(retryAfter))
-                .body(result);
-    }
-
-    @ExceptionHandler(RateLimitBlockedException.class)
-    public ResponseEntity<Result<Void>> rateLimitBlocked(RateLimitBlockedException e) {
-        // 优先使用异常携带的本次窗口（来自 @RateLimit(windowSec=...)），否则回退默认文案
-        long retryAfter = e.getWindowSec() > 0L ? e.getWindowSec() : 1L;
-        String detailOverride = e.getDetailOverride();
-        String detail = (detailOverride != null && !detailOverride.isEmpty())
-                ? detailOverride : rateLimitProperties.getMessage();
         Result<Void> result = new Result<>();
         result.code(429);
         result.data(null);

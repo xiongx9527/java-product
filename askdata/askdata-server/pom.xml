@@ -171,6 +171,12 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
+        <!-- Akali：本地热点/降级框架（纯本地运行，无需远程配置），用于 OAuth token 端点限流 -->
+        <dependency>
+            <groupId>com.yomahub</groupId>
+            <artifactId>akali</artifactId>
+            <version>2.0.0</version>
+        </dependency>
         <!-- Actuator：提供 /health 等生产就绪端点（对齐外部探针 path=/health）。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

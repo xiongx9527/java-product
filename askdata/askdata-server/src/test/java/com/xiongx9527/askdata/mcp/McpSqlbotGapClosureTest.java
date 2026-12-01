@@ -1,7 +1,6 @@
 package com.xiongx9527.askdata.mcp;
 
 import com.xiongx9527.fw.plus.common.debounce.DebounceProperties;
-import com.xiongx9527.fw.plus.common.ratelimit.RateLimitProperties;
 import com.xiongx9527.askdata.common.i18n.TestMessageResolver;
 import com.xiongx9527.askdata.common.util.IdGenerator;
 import com.xiongx9527.askdata.common.util.Rows;
@@ -81,7 +80,7 @@ class McpSqlbotGapClosureTest {
     @Test
     void mcpRouteErrorsUseJsonDetailWhileWebRouteStaysPlainText() {
         ApiExceptionHandler handler = new ApiExceptionHandler(
-                TestMessageResolver.create(), new DebounceProperties(), new RateLimitProperties());
+                TestMessageResolver.create(), new DebounceProperties());
 
         useRequestUri("/api/v1/mcp/mcp_question");
         ResponseEntity<String> bad = handler.badRequest(new BadRequestException("bad arg"));
