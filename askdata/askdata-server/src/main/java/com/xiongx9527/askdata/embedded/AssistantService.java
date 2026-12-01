@@ -431,6 +431,7 @@ public class AssistantService {
                 Rows.str(body, "configuration"), newAppId(), newAppSecret(),
                 currentUserService.oidOf(user), Rows.bool(body, "enable_custom_model", false),
                 Rows.str(body, "custom_model"), System.currentTimeMillis() / 1000);
+        assistantRepository.updateOauthRedirectUri(id, Rows.str(body, "oauth_redirect_uri"));
         return view(assistantRepository.findById(id)
                 .orElseThrow(() -> new BadRequestException(messageResolver.get("assistant.embedded.not.found.simple"))));
     }
@@ -452,6 +453,8 @@ public class AssistantService {
         assistantRepository.update(id, requiredText(body, "name"), intOf(body.get("type"), 4),
                 requiredText(body, "domain"), Rows.str(body, "description"), Rows.str(body, "configuration"),
                 oid, Rows.bool(body, "enable_custom_model", false), Rows.str(body, "custom_model"));
+        // OAuth 2.0 回调地址（应用作为 OAuth 客户端时逐字匹配，防开放重定向）
+        assistantRepository.updateOauthRedirectUri(id, Rows.str(body, "oauth_redirect_uri"));
     }
 
     /** DELETE /system/embedded（body 为 id 数组）。 */

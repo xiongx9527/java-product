@@ -29,6 +29,7 @@ interface Form {
   type: number
   configuration?: string | null
   description?: string | null
+  oauth_redirect_uri?: string | null
 }
 
 // const emits = defineEmits(['btnSelectChange'])
@@ -67,6 +68,7 @@ const defaultForm = {
   description: null,
   enable_custom_model: false,
   custom_model: null,
+  oauth_redirect_uri: null,
 }
 const pageForm = ref<Form>(cloneDeep(defaultForm))
 
@@ -272,13 +274,14 @@ const saveHandler = () => {
 const editHandler = (row: any) => {
   pageForm.value.id = null
   if (row) {
-    const { id, name, domain, type, configuration, description } = row
+    const { id, name, domain, type, configuration, description, oauth_redirect_uri } = row
     pageForm.value.id = id
     pageForm.value.name = name
     pageForm.value.domain = domain
     pageForm.value.type = type
     pageForm.value.configuration = configuration
     pageForm.value.description = description
+    pageForm.value.oauth_redirect_uri = oauth_redirect_uri
   }
   dialogTitle.value = row?.id ? t('embedded.edit_app') : t('embedded.create_application')
   dialogFormVisible.value = true
@@ -614,6 +617,14 @@ const copyCode = (row: any, key: any = 'app_secret') => {
           type="textarea"
           :autosize="{ minRows: 2 }"
           :placeholder="$t('embedded.third_party_address')"
+          autocomplete="off"
+          clearable
+        />
+      </el-form-item>
+      <el-form-item prop="oauth_redirect_uri" label="OAuth 回调地址">
+        <el-input
+          v-model="pageForm.oauth_redirect_uri"
+          placeholder="https://example.com/oauth/callback"
           autocomplete="off"
           clearable
         />

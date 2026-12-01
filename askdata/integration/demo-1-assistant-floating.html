@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo 1 · 小助手应用 · 浮动窗挂件（OAuth2 token）</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #f5f6f8; color: #1f2329; }
+  .top { background: #2b303b; color: #fff; padding: 14px 24px; }
+  .top .logo { font-weight: 700; font-size: 16px; }
+  .shell { max-width: 1000px; margin: 20px auto; }
+  .card { background: #fff; border-radius: 10px; box-shadow: 0 2px 12px rgba(0,0,0,.06); padding: 18px 20px; margin-bottom: 16px; }
+  h1 { font-size: 18px; margin: 0 0 10px; }
+  .hint { color: #646a73; font-size: 13px; line-height: 1.8; }
+  .tag { display: inline-block; background: #e8f8f6; color: #1caba0; padding: 2px 8px; border-radius: 4px; font-size: 12px; margin-right: 6px; }
+  label { display: inline-block; width: 92px; color: #646a73; font-size: 13px; }
+  input { padding: 6px 8px; border: 1px solid #dcdfe6; border-radius: 4px; font-size: 13px; width: 520px; }
+  button { padding: 7px 16px; border: 0; border-radius: 4px; background: #1caba0; color: #fff; cursor: pointer; font-size: 13px; }
+  #msg { font-size: 13px; margin-top: 10px; min-height: 20px; }
+  .err { color: #d54941; } .ok { color: #1caba0; }
+  pre { background: #1f2329; color: #d8dce5; padding: 12px; border-radius: 6px; font-size: 12px; overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="top"><div class="logo">业务系统（宿主）· Demo 1 · 小助手浮动窗</div></div>
+<div class="shell">
+  <div class="card">
+    <h1>业务页面内容</h1>
+    <p><span class="tag">报表中心</span><span class="tag">数据看板</span></p>
+    <p class="hint">
+      点击「加载浮动助手」后，右下角出现 askdata 问数浮动窗。前端不持有任何密钥——
+      token 由宿主服务端经 OAuth2 授权码流程换取后注入。
+    </p>
+    <pre>&lt;script src="http://127.0.0.1:19528/assistant.js?id=&lt;助手id&gt;" data-token="&lt;OAuth2 token&gt;"&gt;&lt;/script&gt;</pre>
+  </div>
+  <div class="card">
+    <h1>配置</h1>
+    <div style="margin-bottom:10px"><label>助手 ID</label><input id="assistantId" value="204818400600066"></div>
+    <div style="margin-bottom:10px"><label>访问 Token</label><input id="token" value="" placeholder="OAuth2 授权后换到的 Sa-Token"></div>
+    <button id="loadBtn">加载浮动助手</button>
+    <div id="msg"></div>
+  </div>
+</div>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  $('loadBtn').addEventListener('click', function () {
+    var id = $('assistantId').value.trim(), token = $('token').value.trim();
+    if (!id || !token) { $('msg').textContent = '请填写助手 ID 和 OAuth2 token'; $('msg').className = 'err'; return; }
+    var old = document.getElementById('sqlbot-assistant-float-script');
+    if (old) old.remove();
+    $('msg').textContent = '正在加载 assistant.js…'; $('msg').className = '';
+    window.SQLBOT_ACCESS_TOKEN = token;
+    var s = document.createElement('script');
+    s.id = 'sqlbot-assistant-float-script';
+    s.src = 'http://127.0.0.1:19528/assistant.js?id=' + encodeURIComponent(id);
+    s.setAttribute('data-token', token);
+    s.onerror = function () { $('msg').textContent = 'assistant.js 加载失败'; $('msg').className = 'err'; };
+    s.onload = function () { $('msg').textContent = 'assistant.js 已加载，浮动窗应出现在右下角'; $('msg').className = 'ok'; };
+    document.head.appendChild(s);
+  });
+})();
+</script>
+</body>
+</html>
