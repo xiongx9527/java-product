@@ -6,8 +6,10 @@ import javax.servlet.http.HttpServletResponse;
 import org.springframework.web.servlet.LocaleResolver;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 多语言解析（A9：对齐 SQLBot 五语言 zh-CN/zh-TW/en/ko-KR/th-TH）。
@@ -26,6 +28,16 @@ public class AskdataLocaleResolver implements LocaleResolver {
     private final List<Locale> supported = Arrays.asList(
             Locale.SIMPLIFIED_CHINESE, new Locale("zh", "TW"),
             Locale.ENGLISH, new Locale("ko", "KR"), new Locale("th", "TH"));
+
+    /** 中文变体 → 受支持 locale（对齐 SQLBot locale.py _CHINESE_VARIANTS）。 */
+    private static final Map<String, String> CHINESE_VARIANTS = new HashMap<String, String>();
+    static {
+        CHINESE_VARIANTS.put("zh-hans", "zh-CN");
+        CHINESE_VARIANTS.put("zh-sg", "zh-CN");
+        CHINESE_VARIANTS.put("zh-hant", "zh-TW");
+        CHINESE_VARIANTS.put("zh-hk", "zh-TW");
+        CHINESE_VARIANTS.put("zh-mo", "zh-TW");
+    }
 
     private Locale defaultLocale = Locale.SIMPLIFIED_CHINESE;
 
@@ -69,17 +81,29 @@ public class AskdataLocaleResolver implements LocaleResolver {
         if (value == null || value.isEmpty()) {
             return null;
         }
-        Locale l = Locale.forLanguageTag(value.replace('_', '-'));
+        String tag = value.replace('_', '-').toLowerCase(java.util.Locale.ROOT);
+        // 中文变体映射（对齐 SQLBot locale.py _CHINESE_VARIANTS）：
+        // zh-hans/zh-sg → zh-CN，zh-hant/zh-hk/zh-mo → zh-TW，避免繁体用户被误判为简体。
+        String mapped = CHINESE_VARIANTS.get(tag);
+        if (mapped != null) {
+            return parseExact(mapped);
+        }
+        Locale l = Locale.forLanguageTag(tag);
         if (isSupported(l)) {
             return l;
         }
-        // 仅语言部分（如 zh）回退到受支持的首个同语言区域
+        // 仅语言部分（如 zh）回退到受支持的首个同语言区域（简体优先，对齐 SQLBot 默认）
         for (Locale s : supported) {
             if (s.getLanguage().equals(l.getLanguage())) {
                 return s;
             }
         }
         return null;
+    }
+
+    private Locale parseExact(String tag) {
+        Locale l = Locale.forLanguageTag(tag);
+        return isSupported(l) ? l : null;
     }
 
     private boolean isSupported(Locale l) {
@@ -110,7 +134,9 @@ public class AskdataLocaleResolver implements LocaleResolver {
                     }
                 }
             }
-            scored.add(new java.util.AbstractMap.SimpleEntry<>(q, parts[0].trim().split("-")[0].trim()));
+            // 保留完整语言标签（如 zh-Hant），由 parse() 做变体映射；
+            // 旧实现截断到 zh 导致繁体被误判为简体（对齐 SQLBot c183d509）。
+            scored.add(new java.util.AbstractMap.SimpleEntry<>(q, parts[0].trim()));
         }
         scored.sort((a, b) -> Double.compare(b.getKey(), a.getKey()));
         for (java.util.AbstractMap.SimpleEntry<Double, String> e : scored) {

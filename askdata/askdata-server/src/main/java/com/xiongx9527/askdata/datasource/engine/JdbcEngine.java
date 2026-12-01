@@ -19,6 +19,8 @@ import java.math.BigDecimal;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.Connection;
@@ -149,8 +151,29 @@ public class JdbcEngine {
                 : ConnectionPoolManager.poolKeyOf(datasourceId);
         // 借出的连接其 close() 被拦截为「归还连接池」，try-with-resources 语义不变。
         // A21：池参数（poolSize / max_overflow / pool_timeout）来自数据源配置。
+        // 对齐 SQLBot ConnectionPoolManager._fingerprints：传连接配置摘要，
+        // 配置被绕过 update 改写时池会自动重建（只存摘要，不重复保存凭据）。
+        String fingerprint = connectionFingerprint(url, conf.getUsername(), conf.getPassword());
         return poolManager.borrow(poolKey, () -> DriverManager.getConnection(url, conf.getUsername(),
-                conf.getPassword()), ConnectionPoolManager.PoolSettings.of(conf));
+                conf.getPassword()), ConnectionPoolManager.PoolSettings.of(conf), fingerprint);
+    }
+
+    /** 连接配置指纹（SHA-256 of url+user+password，对齐 SQLBot repr(type, configuration, db_config) 摘要）。 */
+    private static String connectionFingerprint(String url, String username, String password) {
+        try {
+            String raw = url + "\u0000" + (username == null ? "" : username)
+                    + "\u0000" + (password == null ? "" : password);
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            // SHA-256 是 JDK 必备算法，理论上不会发生；失败时返回 null 表示跳过指纹校验
+            return null;
+        }
     }
 
     /**

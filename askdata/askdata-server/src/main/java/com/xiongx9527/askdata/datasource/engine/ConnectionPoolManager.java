@@ -10,6 +10,7 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,15 @@ public class ConnectionPoolManager {
     /** 池键 → 连接池（LRU：accessOrder=true，最近使用在末尾）。 */
     private final Map<String, PooledConnection> pools = new LinkedHashMap<>(16, 0.75F, true);
 
+    /**
+     * 池键 → 连接配置指纹（对齐 SQLBot ConnectionPoolManager._fingerprints）。
+     *
+     * <p>数据源配置可能被绕过 update 的路径改写（如直接改库、配置热加载），此时
+     * 池键 ds:&lt;id&gt; 不变但连接参数已变，旧池会持续连错库。每次借出时比对指纹，
+     * 不一致则丢弃旧池（dispose）并重建。只存摘要，不重复保存连接凭据。</p>
+     */
+    private final Map<String, String> fingerprints = new HashMap<>();
+
     /** 构造（默认上限 500）。 */
     public ConnectionPoolManager() {
         this.maxPools = DEFAULT_MAX_POOLS;
@@ -105,9 +115,33 @@ public class ConnectionPoolManager {
      */
     public Connection borrow(String poolKey, ConnectionFactory factory, PoolSettings settings)
             throws SQLException {
+        return borrow(poolKey, factory, settings, null);
+    }
+
+    /**
+     * 带配置指纹的借出（对齐 SQLBot get_pool 的 fingerprint 校验）。
+     *
+     * @param fingerprint 连接配置摘要（url+user+password 的 SHA-256）；非 null 时，
+     *                    若池内指纹与之不一致则丢弃旧池并重建，防止配置被绕过 update
+     *                    改写后继续复用旧连接。null 表示不校验（兼容既有调用）。
+     */
+    public Connection borrow(String poolKey, ConnectionFactory factory, PoolSettings settings,
+                             String fingerprint) throws SQLException {
         PoolSettings effective = settings == null ? PoolSettings.defaults() : settings;
         long deadline = System.currentTimeMillis() + effective.timeoutMs();
         synchronized (lock) {
+            // 配置指纹不一致：丢弃旧池（dispose），后续按新配置重建
+            if (fingerprint != null && pools.containsKey(poolKey)
+                    && !fingerprint.equals(fingerprints.get(poolKey))) {
+                PooledConnection stale = pools.remove(poolKey);
+                fingerprints.remove(poolKey);
+                if (stale != null) {
+                    for (Connection c : stale.drain()) {
+                        closeQuietly(c);
+                    }
+                    log.info("连接池配置已变更，已重建：pool={}", poolKey);
+                }
+            }
             while (true) {
                 PooledConnection pool = pools.get(poolKey);
                 if (pool != null) {
@@ -129,6 +163,9 @@ public class ConnectionPoolManager {
                     PooledConnection fresh = new PooledConnection();
                     fresh.noteCreated(created);
                     pools.put(poolKey, fresh);
+                    if (fingerprint != null) {
+                        fingerprints.put(poolKey, fingerprint);
+                    }
                     evictIfNeeded();
                     return wrap(poolKey, fresh, created, effective);
                 }
@@ -195,6 +232,7 @@ public class ConnectionPoolManager {
         List<Connection> toClose = new ArrayList<>();
         synchronized (lock) {
             PooledConnection pool = pools.remove(poolKey);
+            fingerprints.remove(poolKey);
             if (pool != null) {
                 toClose.addAll(pool.drain());
             }
@@ -220,6 +258,7 @@ public class ConnectionPoolManager {
                 toClose.addAll(pool.drain());
             }
             pools.clear();
+            fingerprints.clear();
         }
         for (Connection connection : toClose) {
             closeQuietly(connection);
@@ -355,6 +394,7 @@ public class ConnectionPoolManager {
                 return;
             }
             PooledConnection oldest = pools.remove(oldestKey);
+            fingerprints.remove(oldestKey);
             List<Connection> toClose = oldest.drain();
             for (Connection connection : toClose) {
                 closeQuietly(connection);

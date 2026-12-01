@@ -191,4 +191,27 @@ class ConnectionPoolManagerTest {
         assertEquals(500, ConnectionPoolManager.DEFAULT_MAX_POOLS);
         assertEquals(500, new ConnectionPoolManager().maxPoolsForTest());
     }
+
+    @Test
+    void fingerprintChangeDisposesOldPoolAndRebuilds() throws Exception {
+        // 对齐 SQLBot ConnectionPoolManager._fingerprints：配置变更时丢弃旧池并新建
+        ConnectionPoolManager manager = new ConnectionPoolManager(10);
+        List<FakeConnection> created = new ArrayList<>();
+        ConnectionPoolManager.ConnectionFactory factory = () -> FakeConnection.tracked(created, true);
+
+        Connection first = manager.borrow("ds:1", factory, ConnectionPoolManager.PoolSettings.defaults(), "fp-v1");
+        first.close();
+        assertEquals(1, created.size());
+
+        // 同池键、不同指纹 → 旧连接被真正关闭，新建一条
+        Connection second = manager.borrow("ds:1", factory, ConnectionPoolManager.PoolSettings.defaults(), "fp-v2");
+        assertTrue(created.get(0).closed, "指纹变更时旧池连接应被 dispose");
+        assertEquals(2, created.size(), "指纹变更时应新建连接");
+        second.close();
+
+        // 同指纹再次借出 → 复用，不新建
+        Connection third = manager.borrow("ds:1", factory, ConnectionPoolManager.PoolSettings.defaults(), "fp-v2");
+        assertEquals(2, created.size(), "指纹未变时应复用池内连接");
+        third.close();
+    }
 }
