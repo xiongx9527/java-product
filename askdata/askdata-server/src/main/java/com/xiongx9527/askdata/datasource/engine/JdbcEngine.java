@@ -271,6 +271,9 @@ public class JdbcEngine {
                 }
                 break;
             case HIVE:
+            case IMPALA:
+                // Impala 与 Hive 同走 HS2 协议与 Hive JDBC 驱动（对齐 SQLBot hive/impala 分支）；
+                // Impala HS2 默认端口 21050，认证参数与 Hive 一致。
                 url = "jdbc:hive2://" + host(conf) + ":" + port(conf) + "/" + conf.getDatabase();
                 // A18：配置了密码即启用 LDAP 认证（对齐 SQLBot get_driver_connection：
                 // password 非空时 auth=LDAP，用户名/密码经连接属性传给驱动）。
@@ -386,7 +389,7 @@ public class JdbcEngine {
         DatasourceConf metaConf = metadataConf(type, dialect, conf);
         DatasourceType.SqlText sqlText = dialect.tableSql(metaConf, version(type, conf, datasourceId));
         // A19：Hive 按 Spark Thrift / HiveServer2 的结果集形态解析（列名不稳定，按位置取）
-        if (type == DatasourceType.HIVE) {
+        if (type == DatasourceType.HIVE || type == DatasourceType.IMPALA) {
             return parseHiveTableRows(queryPositional(type, conf, sqlText.getSql(), datasourceId),
                     isSparkThrift(conf));
         }
@@ -493,7 +496,7 @@ public class JdbcEngine {
         DatasourceConf metaConf = metadataConf(type, dialect, conf);
         DatasourceType.SqlText sqlText = dialect.fieldSql(metaConf, tableName);
         // A19：Hive 的 DESCRIBE 结果按位置解析（段标题行/表头行/分区列重复）
-        if (type == DatasourceType.HIVE) {
+        if (type == DatasourceType.HIVE || type == DatasourceType.IMPALA) {
             return parseHiveFieldRows(queryPositional(type, conf, sqlText.getSql(), datasourceId),
                     isSparkThrift(conf));
         }

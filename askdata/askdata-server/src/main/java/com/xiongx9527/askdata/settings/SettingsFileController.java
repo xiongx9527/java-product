@@ -38,6 +38,14 @@ public class SettingsFileController {
         this.fileStorage = fileStorage;
     }
 
+    /** 当前用户（owner-scoped 回执归属校验）。 */
+    private com.xiongx9527.askdata.system.service.CurrentUserService currentUserService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCurrentUserService(com.xiongx9527.askdata.system.service.CurrentUserService currentUserService) {
+        this.currentUserService = currentUserService;
+    }
+
     private final com.xiongx9527.askdata.common.i18n.MessageResolver messageResolver;
 
     public SettingsFileController(com.xiongx9527.askdata.common.i18n.MessageResolver messageResolver) {
@@ -56,6 +64,14 @@ public class SettingsFileController {
         }
         if (!filename.endsWith("_error.xlsx")) {
             throw new BadRequestException(messageResolver.get("settings.file.only.error.xlsx"));
+        }
+        // owner-scoped 校验（对齐 SQLBot open_error_report 的 user_id/workspace_id 绑定）：
+        // 带 owner 标记的回执只允许生成它的用户/工作空间下载，防止猜名越权。
+        if (currentUserService != null
+                && !com.xiongx9527.askdata.common.util.ErrorReportFilenames.belongsToCurrentUser(
+                        new File(filename).getName(), currentUserService)) {
+            throw new com.xiongx9527.askdata.common.web.ForbiddenException(
+                    messageResolver.get("settings.file.not.exists"));
         }
         String name = new File(filename).getName();
         File target = new File(excelPath, name);

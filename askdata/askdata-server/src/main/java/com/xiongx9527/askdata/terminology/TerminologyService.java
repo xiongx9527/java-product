@@ -2,6 +2,7 @@ package com.xiongx9527.askdata.terminology;
 
 import com.xiongx9527.askdata.common.web.PageArgs;
 import com.xiongx9527.askdata.common.util.Maps;
+import com.xiongx9527.askdata.common.util.ErrorReportFilenames;
 
 import com.xiongx9527.askdata.common.audit.AuditModule;
 import com.xiongx9527.askdata.common.audit.AuditLog;
@@ -462,7 +463,9 @@ public class TerminologyService {
         String safeName = new File(originalFilename == null ? "import.xlsx" : originalFilename).getName();
         int dot = safeName.lastIndexOf('.');
         String root = dot > 0 ? safeName.substring(0, dot) : safeName;
-        String errorFilename = root + "_" + UUID.randomUUID().toString().substring(0, 10) + "_error.xlsx";
+        // owner-scoped 命名（对齐 SQLBot save_error_report：报告归属 user+workspace）
+        String owner = ErrorReportFilenames.ownerSuffix(currentUserService);
+        String errorFilename = root + "_" + owner + "_" + UUID.randomUUID().toString().substring(0, 10) + "_error.xlsx";
         List<ExcelUtils.Column> columns = new ArrayList<>();
         columns.add(new ExcelUtils.Column("术语名称", "word"));
         columns.add(new ExcelUtils.Column("同义词", "other_words"));

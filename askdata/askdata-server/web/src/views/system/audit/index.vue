@@ -289,11 +289,12 @@ const initOptions = () => {
               {{ scope.row.operation_type_name }}
             </template>
           </el-table-column>
-          <el-table-column :label="$t('audit.operation_details')" min-width="200"
-            ><template #default="scope">
-              {{ scope.row.operation_detail_info }}
-            </template>
-          </el-table-column>
+          <el-table-column
+            prop="operation_detail_info"
+            :label="$t('audit.operation_details')"
+            min-width="200"
+            :show-overflow-tooltip="{ popperClass: 'audit-detail-tooltip' }"
+          />
           <el-table-column :label="$t('audit.operation_user_name')" min-width="120"
             ><template #default="scope">
               {{ scope.row.user_name }}
@@ -629,5 +630,11 @@ const initOptions = () => {
       background-color: #1f23291a;
     }
   }
+}
+
+// 审计详情 tooltip：限制宽度并允许长串换行（对齐 SQLBot 46b487d4）
+.audit-detail-tooltip {
+  max-width: min(560px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
 }
 </style>

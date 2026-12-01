@@ -463,6 +463,25 @@ public enum DatasourceType {
             return "SELECT " + quoteAll(this, fields) + " FROM " + quote(this, tableName)
                     + (where == null ? "" : " " + where) + " LIMIT 100";
         }
+    },
+
+    /** Apache Impala：兼容 HiveServer2（HS2）协议，复用 Hive JDBC 驱动（对齐 SQLBot impala）。 */
+    IMPALA("impala", "Apache Impala", "`", "`", "org.apache.hive.jdbc.HiveDriver", "Impala") {
+        @Override
+        public SqlText tableSql(DatasourceConf conf, String dbVersion) {
+            return new SqlText("SHOW TABLES");
+        }
+
+        @Override
+        public SqlText fieldSql(DatasourceConf conf, String tableName) {
+            return new SqlText("DESCRIBE " + inlineIdentifier(tableName));
+        }
+
+        @Override
+        public String previewSql(List<String> fields, String tableName, DatasourceConf conf, String where) {
+            return "SELECT " + quoteAll(this, fields) + " FROM " + quote(this, tableName)
+                    + (where == null ? "" : " " + where) + " LIMIT 100";
+        }
     };
 
     /** 带绑定参数的 SQL（对齐 SQLBot 的 :param / %s 两种占位风格，统一为 JDBC ?）。 */

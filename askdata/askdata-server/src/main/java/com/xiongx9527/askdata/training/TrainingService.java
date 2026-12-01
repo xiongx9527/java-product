@@ -2,6 +2,7 @@ package com.xiongx9527.askdata.training;
 
 import com.xiongx9527.askdata.common.web.PageArgs;
 import com.xiongx9527.askdata.common.util.Maps;
+import com.xiongx9527.askdata.common.util.ErrorReportFilenames;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xiongx9527.askdata.common.audit.AuditModule;
@@ -421,7 +422,10 @@ public class TrainingService {
         String safeName = new File(originalFilename == null ? "import.xlsx" : originalFilename).getName();
         int dot = safeName.lastIndexOf('.');
         String root = dot > 0 ? safeName.substring(0, dot) : safeName;
-        String base = root + "_" + UUID.randomUUID().toString().substring(0, 10);
+        // owner-scoped 命名（对齐 SQLBot save_error_report：报告归属 user+workspace）：
+        // 下载接口据此校验归属，防止用户猜测文件名越权下载他人回执。
+        String owner = ErrorReportFilenames.ownerSuffix(currentUserService);
+        String base = root + "_" + owner + "_" + UUID.randomUUID().toString().substring(0, 10);
         String errorFilename = base + "_error.xlsx";
         List<ExcelUtils.Column> columns = new ArrayList<>();
         columns.add(new ExcelUtils.Column("问题描述", "question"));
