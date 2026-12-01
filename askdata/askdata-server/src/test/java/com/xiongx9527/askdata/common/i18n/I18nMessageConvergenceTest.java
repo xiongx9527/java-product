@@ -1,5 +1,7 @@
 package com.xiongx9527.askdata.common.i18n;
 
+import com.xiongx9527.fw.plus.common.ratelimit.RateLimitProperties;
+
 import com.xiongx9527.askdata.common.util.Lists;
 
 import cn.dev33.satoken.exception.NotLoginException;
@@ -128,7 +130,7 @@ class I18nMessageConvergenceTest {
     @Test
     void notLoginMessageFollowsAcceptLanguage() {
         ApiExceptionHandler handler = new ApiExceptionHandler(TestMessageResolver.create(),
-                new com.xiongx9527.fw.plus.common.debounce.DebounceProperties());
+                new com.xiongx9527.fw.plus.common.debounce.DebounceProperties(), new RateLimitProperties());
         NotLoginException e = new NotLoginException("token invalid", "login", "-1");
 
         LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);

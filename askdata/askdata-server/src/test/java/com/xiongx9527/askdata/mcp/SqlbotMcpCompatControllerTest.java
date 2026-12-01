@@ -3,6 +3,7 @@ package com.xiongx9527.askdata.mcp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xiongx9527.askdata.chat.service.ChatQuestionService;
 import com.xiongx9527.fw.plus.common.debounce.DebounceProperties;
+import com.xiongx9527.fw.plus.common.ratelimit.RateLimitProperties;
 import com.xiongx9527.askdata.common.i18n.TestMessageResolver;
 import com.xiongx9527.askdata.common.web.ApiExceptionHandler;
 import com.xiongx9527.askdata.common.web.BadRequestException;
@@ -54,7 +55,7 @@ class SqlbotMcpCompatControllerTest {
         mvc = MockMvcBuilders.standaloneSetup(new SqlbotMcpCompatController(
                         new ObjectMapper(), () -> tools, () -> questionService, () -> assistantSupport))
                 .setControllerAdvice(new ApiExceptionHandler(
-                        TestMessageResolver.create(), new DebounceProperties()))
+                        TestMessageResolver.create(), new DebounceProperties(), new RateLimitProperties()))
                 .build();
     }
 
