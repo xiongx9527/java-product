@@ -21,13 +21,11 @@ COPY . .
 # 且 .dockerignore 排除了 node_modules，容器内 npm install 需联网）。-Dfrontend.skip=true 跳过
 # frontend plugin（pom 中该属性默认 false，本地开发不受影响），copy-frontend-dist 把 web/dist 拷进 static。
 # m2repo 挂到 /m2seed（只读）；/root/.m2/repository 用 BuildKit cache 卷，跨构建复用。
-# marker 判断首次初始化：只有缓存为空时才从宿主仓库全量拷入，后续构建省去拷贝。
+# 每次构建都从宿主仓库增量覆盖（cp -a 只更新变化文件），确保框架 SNAPSHOT 更新能进镜像。
 RUN --mount=type=bind,from=m2repo,target=/m2seed,readonly \
     --mount=type=cache,target=/root/.m2/repository,id=askdata-m2 \
     sh -c 'mkdir -p /root/.m2/repository; \
-      if [ ! -f /root/.m2/repository/.seeded ]; then \
-        cp -a /m2seed/. /root/.m2/repository/ && touch /root/.m2/repository/.seeded; \
-      fi' \
+      cp -a /m2seed/. /root/.m2/repository/' \
  && mvn -B -pl askdata/askdata-server -am -Drevision=0.1.1-SNAPSHOT -DskipTests -Dskip.npm=true -Dfrontend.skip=true clean package \
  && cp askdata/askdata-server/target/askdata-server.jar /build/app.jar
 

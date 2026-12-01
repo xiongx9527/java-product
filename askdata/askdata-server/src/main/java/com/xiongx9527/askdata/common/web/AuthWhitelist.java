@@ -133,6 +133,19 @@ public class AuthWhitelist {
     public static final List<String> SAML_SSO_PATHS = Collections.unmodifiableList(Arrays.asList(
             "/saml/sso"));
 
+    /**
+     * OAuth 2.0 授权服务端点（askdata 作为授权服务器，供外部连接器对接）。
+     *
+     * <p>authorize 页由未登录浏览器打开、token 端点由外部客户端凭 client_secret 调用，
+     * 均不带 askdata 会话头，必须免登录；confirm/userinfo 各自校验 token。
+     * 不并入 DEFAULT_PATHS，单独维护。</p>
+     */
+    public static final List<String> OAUTH_SERVER_PATHS = Collections.unmodifiableList(Arrays.asList(
+            "/oauth/authorize",
+            "/oauth/authorize/confirm",
+            "/oauth/token",
+            "/oauth/userinfo"));
+
     private final List<String> paths;
 
     /** 精确匹配集合（{@link #DEFAULT_PATHS} + {@link #API_DOCS_PATHS} 中的无通配条目）。 */
@@ -155,6 +168,7 @@ public class AuthWhitelist {
         effective.addAll(CHART_IMAGE_PATHS);
         effective.addAll(PUBLIC_METADATA_PATHS);
         effective.addAll(SAML_SSO_PATHS);
+        effective.addAll(OAUTH_SERVER_PATHS);
         this.compiledPatterns = compile(effective);
         this.exactPaths = new HashSet<>(effective);
     }

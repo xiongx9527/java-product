@@ -246,6 +246,13 @@ askdata:
   embedded:
     aes-key: ${ASKDATA_EMBEDDED_AES_KEY:}
     legacy-hmac-enabled: ${ASKDATA_EMBEDDED_LEGACY_HMAC_ENABLED:false}
+  # OAuth 2.0 授权服务器（askdata 作为 IdP，外部连接器扫码授权后拿 Sa-Token 调 MCP）。
+  # client_id/client_secret 复用应用的 app_id/app_secret，redirect_uri 取应用的 oauth_redirect_uri，均不单独配置。
+  oauth:
+    enabled: ${ASKDATA_OAUTH_ENABLED:false}
+    code-ttl-seconds: ${ASKDATA_OAUTH_CODE_TTL_SECONDS:300}
+    # <=0 时跟随 sa-token.timeout（缺省 8 天）。
+    access-token-ttl-seconds: ${ASKDATA_OAUTH_ACCESS_TOKEN_TTL_SECONDS:0}
 
 
 # MCP server：复用 fw-plus 封装（fw-plus-ai-mcp-server-spring-boot-starter），取代手写 JSON-RPC。

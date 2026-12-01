@@ -1,0 +1,148 @@
+package com.xiongx9527.askdata.system.oauth;
+
+import cn.dev33.satoken.stp.StpUtil;
+import com.xiongx9527.askdata.embedded.AssistantRepository;
+import com.xiongx9527.askdata.system.repository.UserRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * OAuth 2.0 授权服务器端点单测。
+ *
+ * <p>覆盖：参数校验、授权码一次性、client_secret 校验、Basic 凭证、helper 方法。</p>
+ */
+class OAuthServerControllerTest {
+
+    private OAuthClientProperties properties;
+    private OAuthAuthorizationCodeStore codeStore;
+    private OAuthServerController controller;
+    private UserRepository userRepository;
+    private AssistantRepository assistantRepository;
+
+    private static final String CLIENT_ID = "app-id-workbuddy";
+    private static final String SECRET = "a-very-strong-app-secret-123456";
+    private static final String REDIRECT = "https://workbuddy.example.com/oauth/callback";
+
+    @BeforeEach
+    void setUp() {
+        properties = new OAuthClientProperties();
+        properties.setEnabled(true);
+        properties.setCodeTtlSeconds(300);
+        CacheManager cacheManager = new ConcurrentMapCacheManager(OAuthAuthorizationCodeStore.CACHE_NAME);
+        codeStore = new OAuthAuthorizationCodeStore(cacheManager);
+        userRepository = mock(UserRepository.class);
+        assistantRepository = mock(AssistantRepository.class);
+        Map<String, Object> app = new java.util.HashMap<>();
+        app.put("app_id", CLIENT_ID);
+        app.put("app_secret", SECRET);
+        app.put("oauth_redirect_uri", REDIRECT);
+        when(assistantRepository.findByAppId(CLIENT_ID)).thenReturn(Optional.of(app));
+        controller = new OAuthServerController(properties, codeStore, assistantRepository, userRepository);
+
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
+    }
+
+    @AfterEach
+    void tearDown() {
+        RequestContextHolder.resetRequestAttributes();
+    }
+
+    @Test
+    void authorizeValidatesClientRedirectAndResponseType() {
+        assertEquals(400, controller.authorize(CLIENT_ID, REDIRECT, "token", "", "").getStatusCodeValue());
+        assertEquals(400, controller.authorize("unknown", REDIRECT, "code", "", "").getStatusCodeValue());
+        assertEquals(400, controller.authorize(CLIENT_ID, "https://evil.com/cb", "code", "", "").getStatusCodeValue());
+        ResponseEntity<String> ok = controller.authorize(CLIENT_ID, REDIRECT, "code", "st", "read");
+        assertEquals(200, ok.getStatusCodeValue());
+        assertTrue(ok.getBody().contains("loginFrame"));
+    }
+
+    @Test
+    void disabledServerRejectsAllEndpoints() {
+        properties.setEnabled(false);
+        assertEquals(503, controller.authorize(CLIENT_ID, REDIRECT, "code", "", "").getStatusCodeValue());
+        assertEquals(503, controller.confirm(CLIENT_ID, REDIRECT, "", "", "token", null).getStatusCodeValue());
+        assertEquals(503, controller.token("authorization_code", "code", REDIRECT, CLIENT_ID, SECRET, null).getStatusCodeValue());
+        assertEquals(503, controller.userinfo(null, null).getStatusCodeValue());
+    }
+
+    @Test
+    void confirmRejectsInvalidToken() {
+        ResponseEntity<Map<String, Object>> resp = controller.confirm(
+                CLIENT_ID, REDIRECT, "", "", "invalid-token", null);
+        assertEquals(401, resp.getStatusCodeValue());
+        assertEquals("access_denied", resp.getBody().get("error"));
+    }
+
+    @Test
+    void codeIsSingleUseAndClientSecretRequired() {
+        String code = codeStore.issue("sa-token-value", 1L, CLIENT_ID, REDIRECT, "read", 300);
+
+        // 错误 secret → 401，且 code 不被消耗
+        ResponseEntity<Map<String, Object>> bad = controller.token(
+                "authorization_code", code, REDIRECT, CLIENT_ID, "wrong-secret", null);
+        assertEquals(401, bad.getStatusCodeValue());
+        assertEquals("invalid_client", bad.getBody().get("error"));
+
+        // 正确 secret → 换到 token（access_token 即 Sa-Token）
+        ResponseEntity<Map<String, Object>> ok = controller.token(
+                "authorization_code", code, REDIRECT, CLIENT_ID, SECRET, null);
+        assertEquals(200, ok.getStatusCodeValue());
+        assertEquals("sa-token-value", ok.getBody().get("access_token"));
+        assertEquals("Bearer", ok.getBody().get("token_type"));
+
+        // 同一 code 第二次兑换 → 400（一次性）
+        ResponseEntity<Map<String, Object>> replay = controller.token(
+                "authorization_code", code, REDIRECT, CLIENT_ID, SECRET, null);
+        assertEquals(400, replay.getStatusCodeValue());
+        assertEquals("invalid_grant", replay.getBody().get("error"));
+    }
+
+    @Test
+    void tokenRejectsWrongRedirectAndGrantType() {
+        String code = codeStore.issue("sa-token-value", 1L, CLIENT_ID, REDIRECT, "read", 300);
+        assertEquals(400, controller.token("client_credentials", code, REDIRECT, CLIENT_ID, SECRET, null)
+                .getStatusCodeValue());
+        assertEquals(400, controller.token("authorization_code", code, "https://evil.com/cb", CLIENT_ID, SECRET, null)
+                .getStatusCodeValue());
+    }
+
+    @Test
+    void basicAuthClientAndHelpers() {
+        String basic = "Basic " + java.util.Base64.getEncoder().encodeToString(
+                (CLIENT_ID + ":" + SECRET).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String code = codeStore.issue("sa-token-value", 1L, CLIENT_ID, REDIRECT, "read", 300);
+        ResponseEntity<Map<String, Object>> resp = controller.token(
+                "authorization_code", code, REDIRECT, null, null, basic);
+        assertEquals(200, resp.getStatusCodeValue());
+
+        assertArrayEquals(new String[]{CLIENT_ID, SECRET}, OAuthServerController.parseBasic(basic));
+        assertNull(OAuthServerController.parseBasic("Bearer x"));
+        assertEquals("abc", OAuthServerController.stripBearer("Bearer abc"));
+        assertEquals("abc", OAuthServerController.stripBearer("abc"));
+        assertTrue(OAuthServerController.secretEquals(SECRET, SECRET));
+        assertFalse(OAuthServerController.secretEquals(SECRET, "wrong"));
+        assertFalse(OAuthServerController.secretEquals("", ""));
+    }
+
+    @Test
+    void userinfoRejectsInvalidToken() {
+        ResponseEntity<Map<String, Object>> resp = controller.userinfo("Bearer invalid-token", null);
+        assertEquals(401, resp.getStatusCodeValue());
+        assertEquals("invalid_token", resp.getBody().get("error"));
+    }
+}

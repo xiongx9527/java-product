@@ -30,7 +30,7 @@ public class AssistantRepository {
     }
 
     private static final String COLUMNS = "id, name, type, domain, description, configuration, create_time, "
-            + "app_id, app_secret, oid, enable_custom_model, custom_model";
+            + "app_id, app_secret, oid, enable_custom_model, custom_model, oauth_redirect_uri";
 
     /** /system/assistant 列表（对齐 SQLBot query：type != 4，按名称+创建时间排序）。 */
     public List<Map<String, Object>> list(long oid) {
@@ -139,6 +139,12 @@ public class AssistantRepository {
     @CacheEvict(cacheNames = CacheNames.ASSISTANT_INFO, key = "#id")
     public void updateAppSecret(long id, String appSecret) {
         jdbc.update("UPDATE sys_assistant SET app_secret = ? WHERE id = ?", appSecret, id);
+    }
+
+    /** OAuth 2.0 回调地址（应用作为 OAuth 客户端时逐字匹配，防开放重定向）。 */
+    @CacheEvict(cacheNames = CacheNames.ASSISTANT_INFO, key = "#id")
+    public void updateOauthRedirectUri(long id, String redirectUri) {
+        jdbc.update("UPDATE sys_assistant SET oauth_redirect_uri = ? WHERE id = ?", redirectUri, id);
     }
 
     @CacheEvict(cacheNames = CacheNames.ASSISTANT_INFO, key = "#id")
