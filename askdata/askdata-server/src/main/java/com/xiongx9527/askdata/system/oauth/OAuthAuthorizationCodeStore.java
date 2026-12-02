@@ -5,6 +5,7 @@ import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Component;
 
 import java.io.Serializable;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -46,7 +47,12 @@ public class OAuthAuthorizationCodeStore {
             return null;
         }
         Cache cache = cache();
-        Entry entry = cache.get(code, Entry.class);
+        Cache.ValueWrapper wrapper = cache.get(code);
+        if (wrapper == null || wrapper.get() == null) {
+            return null;
+        }
+        // Redis/Jackson 后端会把 Entry 反序列化为 Map，内存后端仍是 Entry：两种都兼容。
+        Entry entry = toEntry(wrapper.get());
         if (entry == null) {
             return null;
         }
@@ -59,6 +65,44 @@ public class OAuthAuthorizationCodeStore {
             return null;
         }
         return entry;
+    }
+
+    /** 缓存值 → Entry：兼容内存后端的 Entry 对象与 Redis/Jackson 后端的 Map。 */
+    private static Entry toEntry(Object value) {
+        if (value instanceof Entry) {
+            return (Entry) value;
+        }
+        if (value instanceof Map) {
+            Map<?, ?> m = (Map<?, ?>) value;
+            try {
+                Entry e = new Entry(
+                        str(m.get("token")),
+                        lng(m.get("userId")),
+                        str(m.get("clientId")),
+                        str(m.get("redirectUri")),
+                        str(m.get("scope")),
+                        lng(m.get("expiredAt")));
+                return e;
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String str(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
+    private static long lng(Object v) {
+        if (v instanceof Number) {
+            return ((Number) v).longValue();
+        }
+        try {
+            return v == null ? 0L : Long.parseLong(String.valueOf(v));
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
     }
 
     private Cache cache() {

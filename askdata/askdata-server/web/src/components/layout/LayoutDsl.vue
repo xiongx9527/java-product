@@ -58,6 +58,15 @@ const route = useRoute()
 const showSysmenu = computed(() => {
   return route.path.includes('/system')
 })
+// 嵌入 iframe（如 OAuth 授权页内嵌登录流程）：隐藏左侧菜单，只保留内容区。
+// 父页面轮询到 token 后会回跳到独立问数面板，这里避免用户看到带菜单的主界面。
+const inIframe = computed(() => {
+  try {
+    return window.self !== window.top
+  } catch (e) {
+    return true
+  }
+})
 onBeforeMount(() => {
   if (isPhone.value) {
     collapse.value = true
@@ -68,7 +77,7 @@ onBeforeMount(() => {
 
 <template>
   <div class="system-layout">
-    <div class="left-side" :class="collapse && 'left-side-collapse'">
+    <div v-if="!inIframe" class="left-side" :class="collapse && 'left-side-collapse'">
       <template v-if="showSysmenu">
         <div class="sys-management" @click="toUserIndex">
           <img

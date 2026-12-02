@@ -86,16 +86,37 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 resp = exchange_code_for_token(code)
-                token = resp.get("access_token")
+                # 兼容全局 Result 包装 {code:0,data:{access_token:...}} 与裸响应
+                payload = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+                token = payload.get("access_token")
                 if not token:
                     raise RuntimeError(str(resp))
             except Exception as e:
                 self._html("<h3>换 token 失败</h3><p>" + str(e) + "</p>")
                 return
-            self._render_panel(token, state)
+            # 弹窗模式：把 token 回传给父页面（宿主 demo），由父页面在原页面局部挂载问数面板，
+            # 宿主自己的业务页面不离开。无 opener 时（直接访问）兜底渲染独立面板。
+            self._post_to_opener(token, state)
 
         else:
             self._html("<h3>404</h3>")
+
+    def _post_to_opener(self, token, state):
+        """弹窗授权成功：把 token 通过 postMessage 回传父页面，然后关闭弹窗。"""
+        page = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>授权完成</title></head><body>
+<p>授权完成，正在返回…</p>
+<script>
+(function(){
+  var msg = {type:'oauth_done', token:%s, state:%s};
+  if (window.opener) {
+    window.opener.postMessage(msg, '*');
+    window.close();
+  } else {
+    document.body.innerText = '请在宿主页面中打开（无 opener，无法回传）';
+  }
+})();
+</script></body></html>""" % (json.dumps(token), json.dumps(state))
+        self._html_raw(page)
 
     def _render_panel(self, token, state):
         """授权后按原 demo 形态渲染问数面板（无菜单），4 种形态容器样式不同。"""
@@ -143,7 +164,13 @@ window.SqlbotEmbedded.%s('#panel', {
         self.end_headers()
 
     def log_message(self, fmt, *args):
-        print("[oauth-demo] " + fmt % args)
+        line = "[oauth-demo] " + (fmt % args)
+        print(line, flush=True)
+        try:
+            with open("/tmp/oauth-demo-access.log", "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

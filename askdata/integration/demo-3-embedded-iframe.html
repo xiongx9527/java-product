@@ -2,13 +2,74 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Demo 3 · 嵌入应用 · iframe 直连（OAuth2 授权）</title>
-<script>
-  // 打开即进入 OAuth2 完整流程：登录授权 → 回调换 token → 纯问数面板（无菜单）
-  location.replace('http://127.0.0.1:9099/demo/3');
-</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo 3 · 嵌入应用 · iframe 直连（OAuth2 token）</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #f5f6f8; color: #1f2329; }
+  .shell { max-width: 1100px; margin: 24px auto; }
+  .card { background: #fff; border-radius: 10px; box-shadow: 0 2px 12px rgba(0,0,0,.06); padding: 20px; margin-bottom: 16px; }
+  h1 { font-size: 18px; margin: 0 0 10px; }
+  .hint { color: #646a73; font-size: 13px; line-height: 1.7; }
+  label { display: inline-block; width: 100px; color: #646a73; font-size: 13px; }
+  input { padding: 6px 8px; border: 1px solid #dcdfe6; border-radius: 4px; font-size: 13px; width: 520px; }
+  button { padding: 7px 16px; border: 0; border-radius: 4px; background: #1caba0; color: #fff; cursor: pointer; font-size: 13px; }
+  button:disabled { background: #b0b7bf; cursor: not-allowed; }
+  #panel { height: 600px; border: 1px solid #e4e7ed; border-radius: 8px; overflow: hidden; background: #fff; }
+  #panel iframe { width: 100%; height: 100%; border: 0; }
+  #msg { font-size: 13px; margin-top: 8px; min-height: 20px; }
+  .err { color: #d54941; } .ok { color: #1caba0; }
+  code { background: #f2f3f5; padding: 1px 5px; border-radius: 3px; }
+</style>
 </head>
 <body>
-<p>正在跳转 OAuth2 授权登录… 若未跳转，请<a href="http://127.0.0.1:9099/demo/3">点击这里</a>。</p>
+<div class="shell">
+  <div class="card">
+    <h1>业务系统（宿主）</h1>
+    <p class="hint">
+      Demo 3 · 嵌入应用 iframe 直连。<b>前端不持有任何密钥</b>——先由宿主服务端走 OAuth2 授权码流程换取 token，
+      再把 token 填到下面（生产环境由宿主后端自动注入，不应让用户手动填）。
+    </p>
+  </div>
+  <div class="card">
+    <label>AskData</label><input id="baseUrl" value="http://127.0.0.1:19528"><br><br>
+    <label>嵌入应用 ID</label><input id="embeddedId" value="204818400600075"><br><br>
+    <label>访问 Token</label><input id="token" value="" placeholder="OAuth2 授权后换到的 Sa-Token"><br><br>
+    <button id="loginBtn">用 askdata 登录授权</button>
+    <div id="msg"></div>
+    <div id="panel" style="margin-top:12px"><div class="hint" style="padding:20px">填入 token 后点击「挂载」…</div></div>
+  </div>
+</div>
+
+<script src="http://127.0.0.1:19528/xpack_static/sqlbot-embedded-core.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var KEY='3', MOUNT='mount';
+  $('loginBtn').addEventListener('click', function () {
+    var w = window.open('http://127.0.0.1:9099/demo/' + KEY, 'oauth-' + KEY, 'width=620,height=720');
+    if (!w) { $('msg').textContent='弹窗被拦截，请允许弹出窗口'; $('msg').className='err'; }
+    else { $('msg').textContent='已在弹窗中打开授权…'; $('msg').className=''; }
+  });
+  // 授权成功后接收 token，在原页面局部挂载
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || d.type !== 'oauth_done' || d.state !== 'demo-' + KEY) return;
+    $('msg').textContent = '授权成功，正在嵌入问数面板…'; $('msg').className='';
+    var panel = $('panel');
+    panel.innerHTML = '';
+    var opts = {
+      baseUrl: $('baseUrl') ? $('baseUrl').value.trim().replace(/\/$/, '') : 'http://127.0.0.1:19528',
+      embeddedId: $('embeddedId') ? $('embeddedId').value.trim() : '204818400600075',
+      token: d.token,
+      type: 4
+    };
+    window.SqlbotEmbedded[MOUNT](panel, opts).then(function () {
+      $('msg').textContent = '问数面板已嵌入'; $('msg').className='ok';
+    }).catch(function (err) {
+      $('msg').textContent = '挂载失败: ' + err.message; $('msg').className='err';
+    });
+  });
+})();
+</script>
 </body>
 </html>
