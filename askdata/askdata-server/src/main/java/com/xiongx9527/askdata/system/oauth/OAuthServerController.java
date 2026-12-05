@@ -471,10 +471,19 @@ public class OAuthServerController {
                 + "padding:" + style.padding + ";background:" + style.background + "}"
                 + "h3{margin:0 0 8px;font-size:" + style.titleSize + (style.showTitle ? "" : ";display:none") + "}"
                 + "#msg{color:#666;font-size:" + style.descSize + ";margin:0 0 8px" + (style.showDesc ? "" : ";display:none") + "}"
-                + "iframe{flex:1;width:100%;border:0;min-height:0}</style></head><body><div id=\"box\">"
+                + "iframe{flex:1;width:100%;border:0;min-height:0}"
+                + "#oauth-loading{position:fixed;inset:0;z-index:9999;background:rgba(255,255,255,.96);"
+                + "display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px}"
+                + "#oauth-loading .spin{width:36px;height:36px;border-radius:50%;border:3px solid #d9f2eb;"
+                + "border-top-color:#1caba0;animation:spin .8s linear infinite}"
+                + "#oauth-loading .txt{font-size:14px;color:#4b5565}"
+                + "@keyframes spin{to{transform:rotate(360deg)}}"
+                + "</style></head><body><div id=\"box\">"
                 + "<h3>" + esc(msg("oauth.page_heading")) + "</h3>"
                 + "<p id=\"msg\">" + esc(msg("oauth.page_hint")) + "</p>"
                 + "<iframe id=\"loginFrame\" src=\"/#/login\"></iframe></div>"
+                + "<div id=\"oauth-loading\"><div class=\"spin\"></div>"
+                + "<div class=\"txt\">" + esc(msg("oauth.loading")) + "</div></div>"
                 + "<script>(function(){"
                 // 登录 iframe 登录后跳到 /chat（带左侧历史栏），这里注入样式：隐藏历史栏 + 登录主框居中/尺寸。
                 // 授权页与登录 iframe 同域，可直接访问 contentDocument；SPA 路由切换不重载 document，注入一次即可。
@@ -490,7 +499,7 @@ public class OAuthServerController {
                 + "var confirmUrl=" + quote(confirmUrl) + ";"
                 + "var done=false;"
                 + "function unwrap(v){if(!v)return null;var x=v;try{var o=JSON.parse(x);"
-                + "if(o&&typeof o==='object'&&'value' in o){x=o.value;}}catch(e){}"
+                + "if(o&&typeof o==='object'){if('v' in o)x=o.v;else if('value' in o)x=o.value;}}catch(e){}"
                 + "if(typeof x==='string'&&x.charAt(0)==='\"'){try{x=JSON.parse(x);}catch(e){}}"
                 + "return typeof x==='string'&&x?x:null;}"
                 + "function findToken(){for(var i=0;i<localStorage.length;i++){"
@@ -502,14 +511,19 @@ public class OAuthServerController {
                 + "+(state?'&state='+encodeURIComponent(state):'');}"
                 + "var tokenHeader=" + quote(cn.dev33.satoken.SaManager.getConfig().getTokenName()) + ";"
                 + "var tokenPrefix=" + quote(resolveTokenPrefix()) + ";"
-                + "setInterval(function(){if(done)return;var t=findToken();if(!t)return;"
+                + "var confirming=false;"
+                + "function showLoading(){var l=document.getElementById('oauth-loading');if(l)l.style.display='flex';}"
+                + "function hideLoading(){var l=document.getElementById('oauth-loading');if(l)l.style.display='none';}"
+                + "setInterval(function(){if(done||confirming)return;var t=findToken();if(!t)return;"
+                + "confirming=true;showLoading();" // 检测到登录成功 → 显示 loading，避免用户以为卡住
                 + "var headers={'Content-Type':'application/x-www-form-urlencoded'};"
                 + "headers[tokenHeader]=tokenPrefix+' '+t;"
                 + "fetch(confirmUrl,{method:'POST',headers:headers}).then(function(r){return r.json();})"
                 + ".then(function(d){var p=(d&&d.data&&typeof d.data==='object')?d.data:d;"
                 + "if(p&&p.code&&typeof p.code==='string')finish(p.code,p.redirect_uri,p.state);"
-                + "else if(p&&p.error){document.getElementById('msg').textContent=" + quote(msg("oauth.error_prefix")) + "+(p.error_description||p.error);}})"
-                + ".catch(function(){});},800);})();</script></body></html>";
+                + "else if(p&&p.error){hideLoading();confirming=false;document.getElementById('msg').textContent="
+                + quote(msg("oauth.error_prefix")) + "+(p.error_description||p.error);}})"
+                + ".catch(function(){hideLoading();confirming=false;});},800);})();</script></body></html>";
     }
 
     private static String enc(String value) {

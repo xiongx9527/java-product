@@ -122,6 +122,8 @@ services:
       # 接口防抖：数据源/表关系/模型层写操作加 @Debounce，防重复提交（Redis 跨实例）
       ASKDATA_DEBOUNCE_ENABLED: "true"
       ASKDATA_DEBOUNCE_WINDOW_MS: "1000"
+      # CORS 允许来源（服务自身访问域名；逗号分隔，静态资源带 Origin 请求必须通过）
+      ASKDATA_CORS_ORIGINS: ${ASKDATA_CORS_ORIGINS:-https://wa259rm4671.vicp.fun}
       # OAuth 2.0 授权服务器（外部连接器真人授权接入）
       ASKDATA_OAUTH_ENABLED: "true"
       # 授权页样式预设：standard / compact / minimal / card（细调项见 application.yaml，按需加环境变量覆盖）。

@@ -60,7 +60,7 @@
                 ></el-input>
               </el-form-item>
               <el-form-item>
-                <el-button type="primary" class="login-btn" @click="submitForm">{{
+                <el-button type="primary" class="login-btn" :loading="loginLoading" @click="submitForm">{{
                   $t('common.login_')
                 }}</el-button>
               </el-form-item>
@@ -99,6 +99,7 @@ import { toLoginSuccess } from '@/utils/utils'
 import elementResizeDetectorMaker from 'element-resize-detector'
 
 const showLoading = ref(true)
+const loginLoading = ref(false)
 const router = useRouter()
 const userStore = useUserStore()
 const appearanceStore = useAppearanceStoreWithOut()
@@ -141,13 +142,22 @@ const loginFormRef = ref()
 const submitForm = () => {
   loginFormRef.value.validate((valid: boolean) => {
     if (valid) {
-      userStore.login(loginForm.value).then((res: any) => {
-        if (res?.need_change_pwd) {
-          initPwdDialogVisible.value = true
-          return
-        }
-        toLoginSuccess(router)
-      })
+      // 登录请求到跳转期间按钮显示 loading，避免慢网络下用户以为无响应
+      loginLoading.value = true
+      userStore
+        .login(loginForm.value)
+        .then((res: any) => {
+          if (res?.need_change_pwd) {
+            initPwdDialogVisible.value = true
+            loginLoading.value = false
+            return
+          }
+          toLoginSuccess(router)
+        })
+        .catch(() => {
+          // 登录失败恢复按钮，让用户可重试
+          loginLoading.value = false
+        })
     }
   })
 }
@@ -245,6 +255,52 @@ const switchTab = (name: string) => {
           margin-top: 20px;
           text-align: center;
           color: #666;
+        }
+      }
+    }
+  }
+}
+/* 响应式：平板 / 手机适配 */
+@media (max-width: 1024px) {
+  .login-container {
+    .login-image-content {
+      width: 32%;
+      min-width: 260px;
+    }
+    .login-content {
+      .login-right {
+        .login-form {
+          width: min(420px, calc(100vw - 48px));
+          padding: 28px;
+        }
+      }
+    }
+  }
+}
+@media (max-width: 768px) {
+  .login-container {
+    .login-image-content {
+      display: none;
+    }
+    .login-content {
+      width: 100%;
+      padding: 16px;
+      .login-right {
+        width: 100%;
+        .login-logo-icon {
+          height: 40px;
+        }
+        .welcome {
+          margin: 8px 0 24px 0;
+          font-size: 13px;
+        }
+        .login-form {
+          width: 100%;
+          max-width: 100%;
+          padding: 20px 16px;
+          border: 0;
+          box-shadow: none;
+          min-height: auto;
         }
       }
     }

@@ -114,7 +114,7 @@ askdata:
   # CORS 允许来源（等价 SQLBot BACKEND_CORS_ORIGINS；逗号/分号分隔）。
   # 留空表示放开全部；助手应用的 domain 会在运行时动态加入（见 common/web/CorsConfig）。
   cors:
-    origins: ""
+    origins: ${ASKDATA_CORS_ORIGINS:}
   # 数据源连接池（对齐 SQLBot ConnectionPoolManager(max_pools=500)）：
   # 按数据源 id 缓存连接，LRU 淘汰（淘汰即关闭底层连接）。
   datasource:
