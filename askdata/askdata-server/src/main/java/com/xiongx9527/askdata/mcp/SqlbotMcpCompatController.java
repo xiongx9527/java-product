@@ -17,7 +17,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
@@ -77,27 +76,26 @@ public class SqlbotMcpCompatController {
     /** POST /mcp_start：body ChatStart{username?,password?,token?,oid?,datasource_id?,question?} → {access_token, chat_id, ...}。 */
     @PostMapping("/mcp_start")
     public ResponseEntity<String> mcpStart(@RequestBody(required = false) JsonNode body) throws Exception {
-        return respond(tools.get().mcp_start(text(body, "username"), text(body, "password"), text(body, "token"),
+        return respond(tools.get().mcp_start(text(body, "username"), text(body, "password"),
                 longOrNull(body, "oid"), longOrNull(body, "datasource_id"), text(body, "question")));
     }
 
-    /** POST /mcp_ws_list：body/query token → 工作空间数组。 */
+    /** POST /mcp_ws_list：身份由 Sa-Token header 统一注入 → 工作空间数组。 */
     @PostMapping("/mcp_ws_list")
-    public ResponseEntity<String> wsList(@RequestBody(required = false) JsonNode body,
-                                         @RequestParam(value = "token", required = false) String queryToken) throws Exception {
-        return respond(tools.get().mcp_ws_list(queryToken != null ? queryToken : text(body, "token")));
+    public ResponseEntity<String> wsList(@RequestBody(required = false) JsonNode body) throws Exception {
+        return respond(tools.get().mcp_ws_list());
     }
 
     /** POST /mcp_ds_list（SQLBot 路由路径）/mcp_datasource_list（operation_id 别名）：body McpDs{token, oid?} → 数据源数组。 */
     @PostMapping({"/mcp_ds_list", "/mcp_datasource_list"})
     public ResponseEntity<String> dsList(@RequestBody(required = false) JsonNode body) throws Exception {
-        return respond(tools.get().mcp_datasource_list(text(body, "token"), longOrNull(body, "oid")));
+        return respond(tools.get().mcp_datasource_list(longOrNull(body, "oid")));
     }
 
     /** POST /mcp_model_list：body WsMcp{token?,oid} → 模型数组；token 非法时按 A8 返回 403。 */
     @PostMapping("/mcp_model_list")
     public ResponseEntity<String> modelList(@RequestBody(required = false) JsonNode body) throws Exception {
-        return respond(tools.get().mcp_model_list(text(body, "token"), longOrNull(body, "oid")));
+        return respond(tools.get().mcp_model_list(longOrNull(body, "oid")));
     }
 
     /**
@@ -118,7 +116,7 @@ public class SqlbotMcpCompatController {
             }
             return;
         }
-        String json = tools.get().mcp_question(text(body, "token"),
+        String json = tools.get().mcp_question(
                 longOrNull(body, "chat_id"), text(body, "question"),
                 longOrNull(body, "datasource_id"), longOrNull(body, "custom_model"),
                 text(body, "lang"), Boolean.FALSE, boolOrNull(body, "return_img"));
@@ -134,8 +132,7 @@ public class SqlbotMcpCompatController {
         if (question == null || question.trim().isEmpty()) {
             throw new BadRequestException(I18n.msg("i18n_miss_args", "question"));
         }
-        // 身份绑定必须在打开 SSE 之前完成，否则异常发生在响应提交后无法回写状态码
-        tools.get().bindTokenStrict(text(body, "token"));
+        // 身份由 Sa-Token 拦截器（/api/v1/**）从 X-SQLBOT-TOKEN header 统一建立，无需在 body 传 token
         // A1/D2：无 chat_id 时创建 MCP 会话（不建 first_chat 空记录）
         chatId = tools.get().resolveChatForQuestion(chatId, question);
         String lang = text(body, "lang");

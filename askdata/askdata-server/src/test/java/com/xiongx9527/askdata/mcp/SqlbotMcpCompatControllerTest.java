@@ -81,7 +81,7 @@ class SqlbotMcpCompatControllerTest {
 
     @Test
     void mcpStartMapsSnakeCaseBodyAndKeepsTwoKeys() throws Exception {
-        when(tools.mcp_start(isNull(), isNull(), eq("tk"), eq(3L), eq(9L), eq("q")))
+        when(tools.mcp_start(isNull(), isNull(), eq(3L), eq(9L), eq("q")))
                 .thenReturn("{\"access_token\":\"tk\",\"chat_id\":7}");
         mvc.perform(post("/api/v1/mcp/mcp_start")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -95,7 +95,7 @@ class SqlbotMcpCompatControllerTest {
 
     @Test
     void mcpDsListRouteAndOperationIdAliasBothReachable() throws Exception {
-        when(tools.mcp_datasource_list(eq("tk"), isNull())).thenReturn("[]");
+        when(tools.mcp_datasource_list(isNull())).thenReturn("[]");
         mvc.perform(post("/api/v1/mcp/mcp_ds_list")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"token\":\"tk\"}"))
@@ -105,12 +105,12 @@ class SqlbotMcpCompatControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"token\":\"tk\"}"))
                 .andExpect(status().isOk());
-        verify(tools, Mockito.times(2)).mcp_datasource_list("tk", null);
+        verify(tools, Mockito.times(2)).mcp_datasource_list(null);
     }
 
     @Test
     void mcpQuestionNonStreamPassesIntStrUnionArgs() throws Exception {
-        when(tools.mcp_question(eq("tk"), eq(5L), eq("q"), eq(7L), isNull(), isNull(), eq(false), eq(true)))
+        when(tools.mcp_question(eq(5L), eq("q"), eq(7L), isNull(), isNull(), eq(false), eq(true)))
                 .thenReturn("{\"success\":true,\"record_id\":1,\"sql\":\"SELECT 1\"}");
         mvc.perform(post("/api/v1/mcp/mcp_question")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -137,8 +137,7 @@ class SqlbotMcpCompatControllerTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
                 .andExpect(content().string(containsString("data:{\"type\":\"question\"")));
 
-        verify(tools).bindTokenStrict("tk");
-        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -161,7 +160,7 @@ class SqlbotMcpCompatControllerTest {
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(questionService).streamQuestion(captor.capture(), any(HttpServletResponse.class));
         assertEquals(11L, captor.getValue().get("chat_id"));
-        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -184,7 +183,7 @@ class SqlbotMcpCompatControllerTest {
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(questionService).streamQuestion(captor.capture(), any(HttpServletResponse.class));
         assertEquals(9L, captor.getValue().get("custom_model"));
-        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -205,7 +204,7 @@ class SqlbotMcpCompatControllerTest {
 
     @Test
     void mcpQuestionNonStreamFailureReturns500WithMessage() throws Exception {
-        when(tools.mcp_question(eq("tk"), eq(5L), eq("q"), isNull(), isNull(), isNull(), eq(false), isNull()))
+        when(tools.mcp_question(eq(5L), eq("q"), isNull(), isNull(), isNull(), eq(false), isNull()))
                 .thenReturn("{\"success\":false,\"message\":\"boom\",\"record_id\":3}");
         mvc.perform(post("/api/v1/mcp/mcp_question")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -224,7 +223,6 @@ class SqlbotMcpCompatControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").exists());
 
-        verify(tools, never()).bindTokenStrict(any());
         verify(questionService, never()).streamQuestion(anyMap(), any(HttpServletResponse.class));
     }
 
@@ -250,9 +248,8 @@ class SqlbotMcpCompatControllerTest {
                     .andExpect(jsonPath("$.detail").exists());
         }
 
-        verify(tools, never()).bindTokenStrict(any());
         verify(tools, never()).resolveChatForQuestion(any(), any());
-        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any());
         verify(questionService, never()).streamQuestion(anyMap(), any(HttpServletResponse.class));
     }
 
@@ -269,7 +266,7 @@ class SqlbotMcpCompatControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").exists());
 
-        verify(tools, never()).mcp_start(any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_start(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -324,21 +321,8 @@ class SqlbotMcpCompatControllerTest {
     }
 
     @Test
-    void mcpQuestionInvalidTokenReturns403Detail() throws Exception {
-        doThrow(new ForbiddenException("invalid token")).when(tools).bindTokenStrict("bad");
-
-        mvc.perform(post("/api/v1/mcp/mcp_question")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"token\":\"bad\",\"chat_id\":5,\"question\":\"q\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.detail").value("invalid token"));
-
-        verify(questionService, never()).streamQuestion(anyMap(), any(HttpServletResponse.class));
-    }
-
-    @Test
     void mcpModelListAndAssistantDelegate() throws Exception {
-        when(tools.mcp_model_list(null, 2L)).thenReturn("[]");
+        when(tools.mcp_model_list(2L)).thenReturn("[]");
         when(tools.mcp_assistant("hi", "http://x", "auth", false, null, null))
                 .thenReturn("{\"answer\":\"ok\"}");
         mvc.perform(post("/api/v1/mcp/mcp_model_list")
@@ -350,29 +334,27 @@ class SqlbotMcpCompatControllerTest {
                         .content("{\"question\":\"hi\",\"url\":\"http://x\",\"authorization\":\"auth\",\"stream\":false}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answer").value("ok"));
-        verify(tools).mcp_model_list(null, 2L);
+        verify(tools).mcp_model_list(2L);
         verify(tools).mcp_assistant("hi", "http://x", "auth", false, null, null);
     }
 
     @Test
-    void mcpModelListPassesBodyTokenForStrictBinding() throws Exception {
-        when(tools.mcp_model_list("tk", 2L)).thenReturn("[]");
+    void bodyTokenIsIgnored_IdentityComesFromHeader() throws Exception {
+        // 统一 sa-token：工具方法不再接收 token；body 里的 token 字段被忽略，身份由 header 注入
+        when(tools.mcp_model_list(2L)).thenReturn("[]");
+        when(tools.mcp_ws_list()).thenReturn("[]");
 
         mvc.perform(post("/api/v1/mcp/mcp_model_list")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"token\":\"tk\",\"oid\":2}"))
+                        .content("{\"token\":\"ignored\",\"oid\":2}"))
                 .andExpect(status().isOk());
-
-        verify(tools).mcp_model_list("tk", 2L);
-    }
-
-    @Test
-    void wsListAcceptsBodyToken() throws Exception {
-        when(tools.mcp_ws_list("tk")).thenReturn("[]");
         mvc.perform(post("/api/v1/mcp/mcp_ws_list")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"token\":\"tk\"}"))
+                        .content("{\"token\":\"ignored\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray());
+
+        verify(tools).mcp_model_list(2L);
+        verify(tools).mcp_ws_list();
     }
 }

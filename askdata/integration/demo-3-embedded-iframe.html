@@ -14,7 +14,7 @@
   input { padding: 6px 8px; border: 1px solid #dcdfe6; border-radius: 4px; font-size: 13px; width: 520px; }
   button { padding: 7px 16px; border: 0; border-radius: 4px; background: #1caba0; color: #fff; cursor: pointer; font-size: 13px; }
   button:disabled { background: #b0b7bf; cursor: not-allowed; }
-  #panel { height: 600px; border: 1px solid #e4e7ed; border-radius: 8px; overflow: hidden; background: #fff; }
+  #panel { width: 100%; height: calc(100vh - 200px); min-height: 560px; margin: 0 auto; border: 1px solid #e4e7ed; border-radius: 8px; overflow: hidden; background: #fff; }
   #panel iframe { width: 100%; height: 100%; border: 0; }
   #msg { font-size: 13px; margin-top: 8px; min-height: 20px; }
   .err { color: #d54941; } .ok { color: #1caba0; }
@@ -33,7 +33,6 @@
   <div class="card">
     <label>AskData</label><input id="baseUrl" value="http://127.0.0.1:19528"><br><br>
     <label>嵌入应用 ID</label><input id="embeddedId" value="204818400600075"><br><br>
-    <label>访问 Token</label><input id="token" value="" placeholder="OAuth2 授权后换到的 Sa-Token"><br><br>
     <button id="loginBtn">用 askdata 登录授权</button>
     <div id="msg"></div>
     <div id="panel" style="margin-top:12px"><div class="hint" style="padding:20px">填入 token 后点击「挂载」…</div></div>
@@ -45,17 +44,24 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var KEY='3', MOUNT='mount';
+  var panel = $('panel');
+
+  // 局部刷新：在面板容器内嵌授权 iframe，宿主页面不跳转、不刷新
   $('loginBtn').addEventListener('click', function () {
-    var w = window.open('http://127.0.0.1:9099/demo/' + KEY, 'oauth-' + KEY, 'width=620,height=720');
-    if (!w) { $('msg').textContent='弹窗被拦截，请允许弹出窗口'; $('msg').className='err'; }
-    else { $('msg').textContent='已在弹窗中打开授权…'; $('msg').className=''; }
+    panel.innerHTML = '';
+    var authFrame = document.createElement('iframe');
+    authFrame.src = 'http://127.0.0.1:9099/demo/' + KEY;
+    authFrame.style.cssText = 'width:100%;height:100%;border:0';
+    authFrame.title = 'askdata 授权';
+    panel.appendChild(authFrame);
+    $('msg').textContent = '请在面板中完成 askdata 登录授权…'; $('msg').className='';
   });
-  // 授权成功后接收 token，在原页面局部挂载
+
+  // 授权完成（iframe 内 callback postMessage 回传 token）→ 移除授权 iframe，挂载问数面板
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || d.type !== 'oauth_done' || d.state !== 'demo-' + KEY) return;
     $('msg').textContent = '授权成功，正在嵌入问数面板…'; $('msg').className='';
-    var panel = $('panel');
     panel.innerHTML = '';
     var opts = {
       baseUrl: $('baseUrl') ? $('baseUrl').value.trim().replace(/\/$/, '') : 'http://127.0.0.1:19528',

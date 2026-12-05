@@ -214,34 +214,63 @@
   </aside>
 </main>
 
+<script src="http://127.0.0.1:19528/xpack_static/sqlbot-embedded-core.js"></script>
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var KEY='4', MOUNT='mount';
-  $('loginBtn').addEventListener('click', function () {
-    var w = window.open('http://127.0.0.1:9099/demo/' + KEY, 'oauth-' + KEY, 'width=620,height=720');
-    if (!w) { $('msg').textContent='弹窗被拦截，请允许弹出窗口'; $('msg').className='err'; }
-    else { $('msg').textContent='已在弹窗中打开授权…'; $('msg').className=''; }
+  var KEY = '4', MOUNT = 'mount';
+  var panel = $('copilot');          // 挂载点：本 demo 的容器 id 是 copilot
+  var overlay = $('overlay');        // 加载遮罩：复用为登录入口
+  var statusText = $('statusText');
+  var statusDot = $('statusDot');
+
+  function setStatus(text, ok) {
+    if (statusText) statusText.textContent = text;
+    if (statusDot) statusDot.style.background = ok ? 'var(--ok)' : 'var(--muted)';
+  }
+
+  // 把遮罩内容替换为登录按钮 + 提示（原 UMD 自动加载逻辑改为 OAuth 授权入口）
+  if (overlay) {
+    overlay.innerHTML =
+      '<div class="title">智能问数助手</div>' +
+      '<div class="desc">点击下方按钮，用 askdata 账号登录授权后即可问数。</div>' +
+      '<button class="retry" id="loginBtn">用 askdata 登录授权</button>' +
+      '<div class="desc" id="msg" style="margin-top:4px"></div>';
+  }
+  function msg(t) { var m = $('msg'); if (m) m.textContent = t; }
+
+  // 局部刷新：在面板容器内嵌授权 iframe，宿主页面不跳转、不刷新
+  var loginBtn = $('loginBtn');
+  if (loginBtn) loginBtn.addEventListener('click', function () {
+    panel.innerHTML = '';
+    var authFrame = document.createElement('iframe');
+    authFrame.src = 'http://127.0.0.1:9099/demo/' + KEY;
+    authFrame.style.cssText = 'width:100%;height:100%;border:0';
+    authFrame.title = 'askdata 授权';
+    panel.appendChild(authFrame);
+    setStatus('授权中', false); msg('请在面板中完成 askdata 登录授权…');
   });
-  // 授权成功后接收 token，在原页面局部挂载
+
+  // 授权完成（iframe 内 callback postMessage 回传 token）→ 移除授权 iframe，挂载问数面板
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || d.type !== 'oauth_done' || d.state !== 'demo-' + KEY) return;
-    $('msg').textContent = '授权成功，正在嵌入问数面板…'; $('msg').className='';
-    var panel = $('panel');
+    msg('授权成功，正在嵌入问数面板…');
     panel.innerHTML = '';
     var opts = {
-      baseUrl: $('baseUrl') ? $('baseUrl').value.trim().replace(/\/$/, '') : 'http://127.0.0.1:19528',
-      embeddedId: $('embeddedId') ? $('embeddedId').value.trim() : '204818400600075',
+      baseUrl: 'http://127.0.0.1:19528',
+      embeddedId: '204818400600075',
       token: d.token,
       type: 4
     };
     window.SqlbotEmbedded[MOUNT](panel, opts).then(function () {
-      $('msg').textContent = '问数面板已嵌入'; $('msg').className='ok';
+      msg('问数面板已嵌入'); setStatus('运行中', true);
     }).catch(function (err) {
-      $('msg').textContent = '挂载失败: ' + err.message; $('msg').className='err';
+      msg('挂载失败: ' + err.message); setStatus('失败', false);
     });
   });
+
+  setStatus('待授权', false);
 })();
 </script>
 </body>

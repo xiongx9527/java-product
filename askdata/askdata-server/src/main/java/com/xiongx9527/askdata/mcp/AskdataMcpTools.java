@@ -55,11 +55,9 @@ public class AskdataMcpTools {
      * 列出 askdata 数据源（返回 JSON 数组）。
      */
     @Tool(value = "datasource_list", description = "列出当前用户/工作空间可用的数据源（JSON 数组）；管理员可用 workspaceId 指定工作空间")
-    public String datasource_list(@ToolArg(value = "workspaceId", required = false, description = "工作空间 ID；管理员可指定，不传则按当前用户所属工作空间查询") Long workspaceId,
-                                  @ToolArg(value = "token", required = false, description = "访问令牌（网关自动注入，一般无需传）") String token) throws Exception {
+    public String datasource_list(@ToolArg(value = "workspaceId", required = false, description = "工作空间 ID；管理员可指定，不传则按当前用户所属工作空间查询") Long workspaceId) throws Exception {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         try {
-            bindTokenStrict(token);
             DatasourceService datasourceService = SpringUtils.getBean(DatasourceService.class);
             // 对齐 SQLBot mcp_ds_list：按当前用户 oid 过滤；管理员可显式指定 workspaceId
             List<Map<String, Object>> list = datasourceService.list(workspaceId);
@@ -125,11 +123,9 @@ public class AskdataMcpTools {
      */
     @Tool(value = "chat_start", description = "开启一次问数会话（对齐 SQLBot mcp_start）：可带 datasourceId/question，返回 chat_id 等会话信息")
     public String chat_start(@ToolArg(value = "datasourceId", required = false, description = "数据源 ID，指定会话绑定的数据源") Long datasourceId,
-                             @ToolArg(value = "question", required = false, description = "开场问题，可选，用于初始化会话上下文") String question,
-                             @ToolArg(value = "token", required = false, description = "访问令牌（网关自动注入，一般无需传）") String token) throws Exception {
+                             @ToolArg(value = "question", required = false, description = "开场问题，可选，用于初始化会话上下文") String question) throws Exception {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         try {
-            bindTokenStrict(token);
             ChatService service = SpringUtils.getBean(ChatService.class);
             Map<String, Object> body = new LinkedHashMap<String, Object>();
             if (datasourceId != null) {
@@ -385,24 +381,8 @@ public class AskdataMcpTools {
     // SQLBot MCP 的 7 个 operation_id（mcp.py）：access_token、mcp_start、mcp_ws_list、
     // mcp_datasource_list（注意路由 /mcp_ds_list 的 operation_id 是 mcp_datasource_list）、
     // mcp_model_list、mcp_question、mcp_assistant。以下别名委托既有实现，参数按 SQLBot
-    // snake_case 签名声明；token 参数经 Sa-Token 反查绑定当前调用身份（复用 access_token
-    // 签发的令牌，不签新 token、不做新鉴权机制）。
-
-    /**
-     * 身份绑定：token 非空且有效时把该令牌绑定为本次调用的登录身份（后续 CurrentUserService
-     * 即以该用户执行）；token 非空但无效时抛出业务拒绝（对齐 SQLBot {@code get_user} 的 403 语义）；
-     * token 为空时沿用现有会话（兼容既有调用）。
-     */
-    void bindTokenStrict(String token) {
-        if (token == null || token.trim().isEmpty()) {
-            return;
-        }
-        String trimmed = token.trim();
-        if (StpUtil.getLoginIdByToken(trimmed) == null) {
-            throw new ForbiddenException(I18n.msg("mcp.error.token.invalid"));
-        }
-        StpUtil.setTokenValue(trimmed);
-    }
+    // snake_case 签名声明；身份统一由 sa-token-login provider 从 X-SQLBOT-TOKEN: Bearer 注入，
+    // 工具方法不再接收 token 参数（复用 access_token 签发的令牌，不签新 token、不做新鉴权机制）。
 
     /** 校验当前用户可访问指定工作空间：管理员放行，普通成员须存在于 sys_user_ws（对齐 SQLBot user_ws_options）。 */
     private void requireWorkspace(Map<String, Object> user, long oid) {
@@ -477,22 +457,20 @@ public class AskdataMcpTools {
         return out;
     }
 
-    /** 兼容 SQLBot mcp_start：可带 username/password（现场登录）、token（身份绑定）、oid、
-     *  datasource_id、question；响应含 access_token 与 chat_id。 */
+    /** 兼容 SQLBot mcp_start：可带 username/password（现场登录）、oid、datasource_id、question；
+     *  身份由统一 sa-token header（X-SQLBOT-TOKEN: Bearer）注入，响应含 access_token 与 chat_id。 */
     @Tool(value = "mcp_start", description = "兼容 SQLBot mcp_start：开启问数会话，响应含 access_token 与 chat_id")
     public String mcp_start(@ToolArg(value = "username", required = false, description = "用户名，用于换取访问 token") String username,
                             @ToolArg(value = "password", required = false, description = "密码，用于换取访问 token") String password,
-                            @ToolArg(value = "token", required = false, description = "访问令牌（SQLBot 兼容参数；主通道由网关自动注入，一般无需传）") String token,
                             @ToolArg(value = "oid", required = false, description = "组织/工作空间 ID，不传则取当前用户所属组织") Long oid,
                             @ToolArg(value = "datasource_id", required = false, description = "数据源 ID（SQLBot 兼容命名，数字 ID）") Long datasourceId,
                             @ToolArg(value = "question", required = false, description = "自然语言问题（问数输入）") String question) throws Exception {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         AuthContext previous = null;
         try {
-            bindTokenStrict(token);
-            String resToken = token != null && !token.trim().isEmpty() && StpUtil.getLoginIdByToken(token.trim()) != null
-                    ? token.trim() : null;
-            if (resToken == null && username != null && password != null) {
+            // 身份由框架 sa-token-login provider 从统一 header 注入并落到 StpUtil 上下文
+            String resToken = null;
+            if (username != null && password != null) {
                 // SQLBot mcp_start 支持现场账号口令登录并返回新令牌
                 String login = access_token(username, password);
                 Map<String, Object> parsed = mapper.readValue(login, Map.class);
@@ -514,7 +492,7 @@ public class AskdataMcpTools {
                 requireWorkspace(currentUserService().currentUser(), oid);
                 previous = enterWorkspace(oid);
             }
-            String started = chat_start(longArgOrNull(datasourceId), question, null);
+            String started = chat_start(longArgOrNull(datasourceId), question);
             Map<String, Object> info = mapper.readValue(started, Map.class);
             if (info.containsKey("error")) {
                 return started;
@@ -531,10 +509,9 @@ public class AskdataMcpTools {
 
     /** 兼容 SQLBot mcp_ws_list → workspace_list。 */
     @Tool(value = "mcp_ws_list", description = "兼容 SQLBot mcp_ws_list：列出当前用户可管理的工作空间")
-    public String mcp_ws_list(@ToolArg(value = "token", required = false, description = "访问令牌（SQLBot 兼容参数；主通道由网关自动注入，一般无需传）") String token) throws Exception {
+    public String mcp_ws_list() throws Exception {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         try {
-            bindTokenStrict(token);
             return workspace_list();
         } catch (ForbiddenException e) {
             throw e;
@@ -545,14 +522,12 @@ public class AskdataMcpTools {
 
     /** 兼容 SQLBot mcp_datasource_list（路由 /mcp_ds_list 的 operation_id）→ datasource_list。 */
     @Tool(value = "mcp_datasource_list", description = "兼容 SQLBot mcp_datasource_list：列出当前用户可用的数据源")
-    public String mcp_datasource_list(@ToolArg(value = "token", required = false, description = "访问令牌（SQLBot 兼容参数；主通道由网关自动注入，一般无需传）") String token,
-                                      @ToolArg(value = "oid", required = false, description = "组织/工作空间 ID，不传则取当前用户所属组织") Long oid) throws Exception {
+    public String mcp_datasource_list(@ToolArg(value = "oid", required = false, description = "组织/工作空间 ID，不传则取当前用户所属组织") Long oid) throws Exception {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         try {
-            bindTokenStrict(token);
             // 对齐 SQLBot mcp_ds_list：显式 oid 时校验成员关系（非成员 400，而非静默忽略）
             requireWorkspace(currentUserService().currentUser(), oid == null ? 0L : oid);
-            return datasource_list(oid, null);
+            return datasource_list(oid);
         } catch (ForbiddenException e) {
             throw e;
         } catch (Exception e) {
@@ -562,11 +537,9 @@ public class AskdataMcpTools {
 
     /** 兼容 SQLBot mcp_model_list → model_list：oid 指定工作空间（非成员拒绝），缺省用当前工作空间。 */
     @Tool(value = "mcp_model_list", description = "兼容 SQLBot mcp_model_list：列出当前工作空间可用的对话模型")
-    public String mcp_model_list(@ToolArg(value = "token", required = false, description = "访问令牌（SQLBot 兼容参数；主通道由网关自动注入，一般无需传）") String token,
-                                 @ToolArg(value = "oid", required = false, description = "组织/工作空间 ID，不传则取当前用户所属组织") Long oid) throws Exception {
+    public String mcp_model_list(@ToolArg(value = "oid", required = false, description = "组织/工作空间 ID，不传则取当前用户所属组织") Long oid) throws Exception {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         try {
-            bindTokenStrict(token);
             if (oid == null || oid <= 0) {
                 return model_list();
             }
@@ -587,8 +560,7 @@ public class AskdataMcpTools {
      * HTTP 兼容层 {@code SqlbotMcpCompatController} 在 {@code stream=true} 时改走 SSE 链路。</p>
      */
     @Tool(value = "mcp_question", description = "兼容 SQLBot mcp_question：自然语言转SQL并只读执行")
-    public String mcp_question(@ToolArg(value = "token", required = false, description = "访问令牌（SQLBot 兼容参数；主通道由网关自动注入，一般无需传）") String token,
-                               @ToolArg(value = "chat_id", required = false, description = "会话 ID（SQLBot 兼容命名，数字 ID）") Long chatId,
+    public String mcp_question(@ToolArg(value = "chat_id", required = false, description = "会话 ID（SQLBot 兼容命名，数字 ID）") Long chatId,
                                @ToolArg(value = "question", description = "自然语言问题（问数输入）") String question,
                                @ToolArg(value = "datasource_id", required = false, description = "数据源 ID（SQLBot 兼容命名，数字 ID）") Long datasourceId,
                                @ToolArg(value = "custom_model", required = false, description = "对话模型（SQLBot 兼容命名，数字 ID）") Long customModel,
@@ -598,7 +570,6 @@ public class AskdataMcpTools {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         Locale previous = LocaleContextHolder.getLocale();
         try {
-            bindTokenStrict(token);
             if (lang != null && !lang.trim().isEmpty()) {
                 LocaleContextHolder.setLocale(Locale.forLanguageTag(lang.trim()));
             }

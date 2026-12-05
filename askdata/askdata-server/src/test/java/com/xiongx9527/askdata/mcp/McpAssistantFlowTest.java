@@ -14,7 +14,6 @@ import com.xiongx9527.askdata.common.util.IdGenerator;
 import com.xiongx9527.askdata.common.util.Rows;
 import com.xiongx9527.askdata.common.web.AuthContext;
 import com.xiongx9527.askdata.common.web.BadRequestException;
-import com.xiongx9527.askdata.common.web.ForbiddenException;
 import com.xiongx9527.askdata.datasource.repository.DatasourceRepository;
 import com.xiongx9527.askdata.datasource.repository.TableRepository;
 import com.xiongx9527.askdata.system.auth.CryptoUtil;
@@ -242,15 +241,6 @@ class McpAssistantFlowTest {
 
         assertEquals(0L, count("SELECT COUNT(*) FROM chat"),
                 "参数校验失败不应创建会话");
-        assertNull(AuthContext.current());
-    }
-
-    @Test
-    void invalidTokenRejectedBySqlbotToolBindingIncludingModelList() {
-        assertThrows(ForbiddenException.class, () -> tools.bindTokenStrict("definitely-invalid-token"));
-        assertThrows(ForbiddenException.class,
-                () -> tools.mcp_model_list("definitely-invalid-token", 1L),
-                "mcp_model_list 也必须校验 body token（A8）");
         assertNull(AuthContext.current());
     }
 

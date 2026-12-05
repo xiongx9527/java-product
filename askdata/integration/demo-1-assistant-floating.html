@@ -28,7 +28,7 @@
     <h1>业务页面内容</h1>
     <p><span class="tag">报表中心</span><span class="tag">数据看板</span></p>
     <p class="hint">
-      点击「加载浮动助手」后，右下角出现 askdata 问数浮动窗。前端不持有任何密钥——
+      点击「用 askdata 登录授权」后，右下角出现 askdata 问数浮动窗。前端不持有任何密钥——
       token 由宿主服务端经 OAuth2 授权码流程换取后注入。
     </p>
     <pre>&lt;script src="http://127.0.0.1:19528/assistant.js?id=&lt;助手id&gt;" data-token="&lt;OAuth2 token&gt;"&gt;&lt;/script&gt;</pre>
@@ -36,26 +36,34 @@
   <div class="card">
     <h1>配置</h1>
     <div style="margin-bottom:10px"><label>助手 ID</label><input id="assistantId" value="204818400600066"></div>
-    <div style="margin-bottom:10px"><label>访问 Token</label><input id="token" value="" placeholder="OAuth2 授权后换到的 Sa-Token"></div>
-    <button id="loadBtn">加载浮动助手</button>
+    <button id="loginBtn">用 askdata 登录授权</button>
+    <div id="panel" style="margin-top:12px;height:720px;border:1px solid #e4e7ed;border-radius:8px;overflow:hidden"><div class="hint" style="padding:20px">点击上面按钮，在此完成登录授权…</div></div>
     <div id="msg"></div>
   </div>
 </div>
+<script src="http://127.0.0.1:19528/xpack_static/sqlbot-embedded-core.js"></script>
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var KEY='1', MOUNT='mountFloating';
+  var panel = $('panel');
+
+  // 局部刷新：在面板容器内嵌授权 iframe，宿主页面不跳转、不刷新
   $('loginBtn').addEventListener('click', function () {
-    var w = window.open('http://127.0.0.1:9099/demo/' + KEY, 'oauth-' + KEY, 'width=620,height=720');
-    if (!w) { $('msg').textContent='弹窗被拦截，请允许弹出窗口'; $('msg').className='err'; }
-    else { $('msg').textContent='已在弹窗中打开授权…'; $('msg').className=''; }
+    panel.innerHTML = '';
+    var authFrame = document.createElement('iframe');
+    authFrame.src = 'http://127.0.0.1:9099/demo/' + KEY;
+    authFrame.style.cssText = 'width:100%;height:100%;border:0';
+    authFrame.title = 'askdata 授权';
+    panel.appendChild(authFrame);
+    $('msg').textContent = '请在面板中完成 askdata 登录授权…'; $('msg').className='';
   });
-  // 授权成功后接收 token，在原页面局部挂载
+
+  // 授权完成（iframe 内 callback postMessage 回传 token）→ 移除授权 iframe，挂载问数面板
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || d.type !== 'oauth_done' || d.state !== 'demo-' + KEY) return;
     $('msg').textContent = '授权成功，正在嵌入问数面板…'; $('msg').className='';
-    var panel = $('panel');
     panel.innerHTML = '';
     var opts = {
       baseUrl: $('baseUrl') ? $('baseUrl').value.trim().replace(/\/$/, '') : 'http://127.0.0.1:19528',
@@ -63,7 +71,10 @@
       token: d.token,
       type: 4
     };
-    window.SqlbotEmbedded[MOUNT](panel, opts).then(function () {
+    var promise = (MOUNT === 'mountFloating')
+      ? window.SqlbotEmbedded.mountFloating(opts)
+      : window.SqlbotEmbedded.mount(panel, opts);
+    promise.then(function () {
       $('msg').textContent = '问数面板已嵌入'; $('msg').className='ok';
     }).catch(function (err) {
       $('msg').textContent = '挂载失败: ' + err.message; $('msg').className='err';

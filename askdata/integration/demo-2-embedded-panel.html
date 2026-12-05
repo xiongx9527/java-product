@@ -10,6 +10,9 @@
   .top .logo { font-weight: 700; font-size: 16px; }
   .shell { max-width: 1200px; margin: 20px auto; display: grid; grid-template-columns: 1fr 420px; gap: 16px; }
   .card { background: #fff; border-radius: 10px; box-shadow: 0 2px 12px rgba(0,0,0,.06); padding: 18px; }
+  /* 嵌入面板卡片：配置区留内边距，问数面板占满整卡宽度（与 demo4 的 420px 面板对齐） */
+  .embed-card { padding: 0; overflow: hidden; }
+  .embed-config { padding: 18px; }
   h1 { font-size: 18px; margin: 0 0 10px; }
   .hint { color: #646a73; font-size: 13px; line-height: 1.7; }
   .tag { display: inline-block; background: #e8f8f6; color: #1caba0; padding: 2px 8px; border-radius: 4px; font-size: 12px; margin-right: 6px; }
@@ -18,7 +21,7 @@
   button { padding: 7px 16px; border: 0; border-radius: 4px; background: #1caba0; color: #fff; cursor: pointer; font-size: 13px; }
   #msg { font-size: 13px; margin-top: 10px; min-height: 20px; }
   .err { color: #d54941; } .ok { color: #1caba0; }
-  #panel { height: 600px; border: 1px solid #e4e7ed; border-radius: 8px; overflow: hidden; background: #fff; }
+  #panel { height: 680px; border-top: 1px solid #e4e7ed; overflow: hidden; background: #fff; }
   #panel iframe { width: 100%; height: 100%; border: 0; }
 </style>
 </head>
@@ -33,14 +36,15 @@
       token 由宿主服务端经 OAuth2 授权码流程换取后注入（真人身份、有权限、可审计）。
     </p>
   </div>
-  <div class="card">
-    <h1>嵌入面板</h1>
-    <div class="row"><label>AskData</label><input id="baseUrl" value="http://127.0.0.1:19528"></div><br>
-    <div class="row"><label>embeddedId</label><input id="embeddedId" value="204818400600075"></div><br>
-    <div class="row"><label>访问 Token</label><input id="token" value="" placeholder="OAuth2 授权后换到的 Sa-Token"></div><br>
-    <button id="loginBtn">用 askdata 登录授权</button>
-    <div id="msg"></div>
-    <div id="panel" style="margin-top:12px"><div class="hint" style="padding:20px">点击「用 askdata 登录授权」，登录成功后问数面板自动出现在此处…</div></div>
+  <div class="card embed-card">
+    <div class="embed-config">
+      <h1>嵌入面板</h1>
+      <div class="row"><label>AskData</label><input id="baseUrl" value="http://127.0.0.1:19528"></div><br>
+      <div class="row"><label>embeddedId</label><input id="embeddedId" value="204818400600075"></div><br>
+      <button id="loginBtn">用 askdata 登录授权</button>
+      <div id="msg"></div>
+    </div>
+    <div id="panel"><div class="hint" style="padding:20px">点击「用 askdata 登录授权」，登录成功后问数面板自动出现在此处…</div></div>
   </div>
 </div>
 <script src="http://127.0.0.1:19528/xpack_static/sqlbot-embedded-core.js"></script>
@@ -48,17 +52,24 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var KEY='2', MOUNT='mount';
+  var panel = $('panel');
+
+  // 局部刷新：在面板容器内嵌授权 iframe，宿主页面不跳转、不刷新
   $('loginBtn').addEventListener('click', function () {
-    var w = window.open('http://127.0.0.1:9099/demo/' + KEY, 'oauth-' + KEY, 'width=620,height=720');
-    if (!w) { $('msg').textContent='弹窗被拦截，请允许弹出窗口'; $('msg').className='err'; }
-    else { $('msg').textContent='已在弹窗中打开授权…'; $('msg').className=''; }
+    panel.innerHTML = '';
+    var authFrame = document.createElement('iframe');
+    authFrame.src = 'http://127.0.0.1:9099/demo/' + KEY;
+    authFrame.style.cssText = 'width:100%;height:100%;border:0';
+    authFrame.title = 'askdata 授权';
+    panel.appendChild(authFrame);
+    $('msg').textContent = '请在面板中完成 askdata 登录授权…'; $('msg').className='';
   });
-  // 授权成功后接收 token，在原页面局部挂载
+
+  // 授权完成（iframe 内 callback postMessage 回传 token）→ 移除授权 iframe，挂载问数面板
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || d.type !== 'oauth_done' || d.state !== 'demo-' + KEY) return;
     $('msg').textContent = '授权成功，正在嵌入问数面板…'; $('msg').className='';
-    var panel = $('panel');
     panel.innerHTML = '';
     var opts = {
       baseUrl: $('baseUrl') ? $('baseUrl').value.trim().replace(/\/$/, '') : 'http://127.0.0.1:19528',

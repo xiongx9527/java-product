@@ -10,6 +10,9 @@
  *   token       必填，OAuth2 流程换到的 Sa-Token（Bearer）
  *   baseUrl     askdata 地址（缺省用脚本来源 origin）
  *   type        应用 type（缺省 4；决定前端用 'Embedded ' 还是 'Assistant ' 前缀）
+ *   width       挂载容器宽度（缺省 100%，占满宿主容器）
+ *   height      挂载容器高度（缺省 100%，占满宿主容器）
+ *   center      挂载容器是否水平居中（缺省 false）
  */
 (function (global) {
   'use strict';
@@ -20,7 +23,8 @@
       iframe.style.width = '100%';
       iframe.style.height = '100%';
       iframe.style.border = '0';
-      iframe.src = opts.baseUrl + '/#/assistant?id=' + encodeURIComponent(opts.embeddedId);
+      // history=false：OAuth2 授权进入的嵌入页面不显示左侧历史会话列表
+      iframe.src = opts.baseUrl + '/#/assistant?id=' + encodeURIComponent(opts.embeddedId) + '&history=false';
       var timer = setTimeout(function () { reject(new Error('iframe ready 超时')); }, 15000);
 
       function onMessage(e) {
@@ -64,15 +68,37 @@
     opts.baseUrl = inferBaseUrl(opts);
     if (!opts.embeddedId) throw new Error('缺少 embeddedId');
     if (!opts.token) throw new Error('缺少 token（需由宿主服务端经 OAuth2 授权码流程换取）');
+    // 容器尺寸由宿主 CSS 决定（如 height:100vh / 680px / flex:1）；iframe 始终 100% 占满容器。
+    // 只有当调用方显式传 width/height 时才覆盖，避免把 height:100vh 改成 100% 导致父级无高度时塌陷。
+    if (opts.width) container.style.width = opts.width;
+    if (opts.height) container.style.height = opts.height;
+    if (opts.center) {
+      container.style.marginLeft = 'auto';
+      container.style.marginRight = 'auto';
+      container.style.display = 'block';
+    }
     return createIframe(container, opts, opts.token);
   }
 
-  /** 浮动窗：创建固定定位容器再挂载。 */
+  /** 浮动容器：创建固定定位容器再挂载。缺省 100% 宽 + 满屏高 + 居中（真正占满），可传 width/height/center:false 覆盖。 */
   async function mountFloating(options) {
     var opts = options || {};
     var box = document.createElement('div');
-    box.style.cssText = 'position:fixed;right:24px;bottom:24px;width:380px;height:560px;' +
-      'z-index:999999;background:#fff;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.18);overflow:hidden;';
+    box.style.cssText = 'position:fixed;z-index:999999;background:#fff;' +
+      'box-shadow:0 8px 32px rgba(0,0,0,.18);overflow:hidden;';
+    if (opts.center !== false) {
+      // 缺省：真正占满视口（100% 宽，无上限）+ 水平居中
+      box.style.left = '0';
+      box.style.top = '0';
+      box.style.width = opts.width || '100%';
+      box.style.height = opts.height || '100vh';
+    } else {
+      // 右下角固定尺寸浮动窗
+      box.style.right = opts.right || '24px';
+      box.style.bottom = opts.bottom || '24px';
+      box.style.width = opts.width || '380px';
+      box.style.height = opts.height || '560px';
+    }
     document.body.appendChild(box);
     try {
       await mount(box, opts);
