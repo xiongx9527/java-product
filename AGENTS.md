@@ -2,9 +2,12 @@
 
 ## 项目概览
 
-本仓库 `New-java-product` 主要包含 `askdata` 相关子模块，是一套面向数据问答/智能查询场景的 Java 产品代码库。
+本仓库 `java-product` 主要包含 `askdata` 相关子模块，是一套面向数据问答/智能查询场景的 Java 产品代码库。
 
-当前重点模块：`askdata/askdata-server`，近期新增了 SQLBot MCP 兼容层（`SqlbotMcpCompatController`、配套测试）用于对接 SQLBot 的 MCP 工具调用。
+当前重点模块：`askdata/askdata-server`，包含：
+- **SQLBot MCP 兼容层**：`SqlbotMcpCompatController`（`/api/v1/mcp/*`）与原生 MCP（`/mcp`，`AskdataMcpTools`）
+- **OAuth 2.0 授权服务器**：`system/oauth/`（askdata 作为 IdP，access_token 复用 Sa-Token）
+- **嵌入挂件**：`web/public/xpack_static/sqlbot-embedded-core.js` + `askdata/integration/demo-*.html`
 
 ## 仓库结构
 
@@ -15,9 +18,13 @@
 ├── askdata/                 # askdata 产品模块
 │   ├── askdata-server/      # 后端服务主模块（Spring Boot）
 │   │   ├── README.md
-│   │   ├── src/main/java/.../mcp/        # MCP 相关控制器、适配器
-│   │   └── src/test/java/.../mcp/        # MCP 相关单元/集成测试
-│   └── ...                  # 其他 askdata 子模块（如有）
+│   │   ├── src/main/java/.../mcp/        # MCP 控制器、工具（AskdataMcpTools）
+│   │   ├── src/main/java/.../system/oauth/  # OAuth 2.0 授权服务器
+│   │   ├── src/main/java/.../mcp/cluster/   # MCP SSE 集群桥接
+│   │   ├── src/test/java/.../mcp/        # MCP 相关单元/集成测试
+│   │   └── web/public/xpack_static/      # 嵌入挂件 core.js
+│   ├── integration/         # 对接文档与 demo（mcp/embedded/sso + oauth-demo-server.py）
+│   └── deploy/docker/       # Docker Compose 部署配置
 ├── docs/                    # 项目文档
 │   ├── comet/changes/       # Comet 变更产物（历史记录）
 │   └── ... 
@@ -28,17 +35,18 @@
 
 ## 技术栈
 
-- **语言**：Java
-- **构建工具**：Maven（多模块结构）
-- **服务框架**：Spring Boot（见 `askdata/askdata-server/pom.xml`）
-- **能力扩展**：MCP（Model Context Protocol）接口适配（SQLBot 工具名别名、响应字段兼容等）
-- **文档**：Markdown
+- **语言**：Java 8 目标字节码（建议 JDK 17 构建，见各模块 `pom.xml`）
+- **构建工具**：Maven（多模块结构，fw-plus 0.1.1-SNAPSHOT BOM）
+- **服务框架**：Spring Boot 2.7.18（见 `askdata/askdata-server/pom.xml`）
+- **能力扩展**：MCP（原生 http-sse + SQLBot 兼容 REST）、OAuth 2.0 授权服务器、嵌入挂件
+- **文档**：Markdown（`askdata/integration/` 下有对接文档）
 
 ## 环境要求
 
-- JDK（以各模块 `pom.xml` 中 `maven.compiler.source/target` 或 `java.version` 为准）
+- JDK 17（编译目标 Java 8）
 - Maven 3.8+
-- 本地开发需可正常连接所依赖的外部服务（如有配置请参考对应模块 README）
+- Node.js（改前端时需重新 `npm run build`，dist 会拷入 jar 静态资源）
+- 本地开发需可正常连接所依赖的外部服务（MySQL / Redis 等，Docker 部署由 Compose 拉起）
 
 ## 构建、运行与测试
 
@@ -51,17 +59,24 @@ mvn clean compile
 # 运行全量测试
 mvn test
 
-# 跳过测试打包
-mvn clean package -DskipTests
+# 跳过测试打包（前端已构建时加 -Dfrontend.skip=true 可跳过 npm）
+mvn clean package -DskipTests -Dfrontend.skip=true
 
 # 仅构建 askdata-server
-mvn -pl askdata/askdata-server -am clean package
+mvn -pl askdata/askdata-server -am clean package -Dfrontend.skip=true
 
 # 仅运行 askdata-server 测试
-mvn -pl askdata/askdata-server test
+mvn -pl askdata/askdata-server test -Dfrontend.skip=true
+
+# 指定单个测试类
+mvn -pl askdata/askdata-server test -Dtest=OAuthServerControllerTest -Dfrontend.skip=true
 
 # 本地启动（具体以 Spring Boot 配置为准）
 mvn -pl askdata/askdata-server spring-boot:run
+
+# Docker 镜像重建（前端改动后必须先 npm run build 再 build 镜像）
+DOCKER_BUILDKIT=1 docker buildx build -f askdata/deploy/docker/Dockerfile \
+  --build-context m2repo="/path/to/maven/repo" -t askdata-server:latest .
 ```
 
 > 如果项目使用 `mvnw`（Maven Wrapper），优先使用 `./mvnw` 保持构建环境一致。
@@ -70,14 +85,16 @@ mvn -pl askdata/askdata-server spring-boot:run
 
 - **风格一致性**：遵循周边代码的命名、缩进、注释密度和既有惯用写法。新增代码不要另起一套风格。
 - **模块边界**：优先复用已有的 service/adapter/util，避免跨模块随意耦合。新增 MCP 工具时优先走现有实现的委托而非重复逻辑（参考 `SqlbotMcpCompatController` 的别名映射思路）。
+- **MCP 鉴权**：MCP 工具方法**不接收 token 参数**，身份统一由 sa-token-login provider 从 `X-SQLBOT-TOKEN: Bearer`（或 `Authorization: Bearer`）注入 `StpUtil` 上下文；工具内用 `CurrentUserService.currentUser()` 取当前用户。新增工具沿用此约定，不要再加 `bindTokenStrict` 之类的手动绑定。
+- **OAuth 回调**：`oauth_redirect_uri` 用 `;` 或换行可配多个，逐字精确匹配，不要放宽成域名/前缀匹配（防开放重定向）。OAuth 相关错误文案走 i18n key（`oauth.*`），不要硬编码中文。
 - **异常与日志**：沿用模块已有的异常体系与日志框架用法。
-- **配置**：敏感信息不要硬编码，使用配置文件或环境变量。
+- **配置**：敏感信息不要硬编码，使用配置文件或环境变量。CORS 允许来源走 `ASKDATA_CORS_ORIGINS`。
 - **测试**：改动接口/控制器时同步补充或更新单元测试。提交前确保相关测试可通过。
 - **最小改动**：只改动与当前任务直接相关的文件，避免无关格式化。
 
 ## Git 与提交约定
 
-- **分支**：日常基于 `main` 开发，必要时按团队约定新建 feature/fix 分支。
+- **分支**：日常在 `dev` 分支开发并推送到 `origin/dev`；`main` 为稳定分支。必要时按团队约定新建 feature/fix 分支。
 - **提交信息**：清晰描述变更目的（可参考近期提交风格，如 `feat: ...`、`docs: ...`、`chore: ...`）。
 - **改动范围**：提交前用 `git diff --stat` 自检，确保不包含调试代码、临时日志或无关文件。
 - **Co-author**：如使用 Claude Code 协作，按环境提示追加 `Co-Authored-By: ...`（仓库全局规则优先）。
@@ -121,8 +138,8 @@ mvn -pl askdata/askdata-server spring-boot:run
 ## Agent 工作注意事项
 
 - **先读再改**：修改前先阅读目标文件及其临近实现，复用已有模式和工具类，避免发明新的抽象。
-- **关注 MCP 兼容**：若涉及 `mcp` 包下的控制器/适配，需同时考虑既有实现、SQLBot 工具名映射及响应字段兼容性（可参考最新提交 `e2d7d1e` 的改动思路）。
-- **最小验证**：完成改动后优先跑与变更最相关的测试（如 `-Dtest=SqlbotMcpCompatControllerTest`），再视情况跑全量测试。
-- **文档同步**：接口路径、工具列表、请求/响应字段有变化时，及时更新模块 README 或相关文档。
+- **关注 MCP 兼容**：若涉及 `mcp` 包下的控制器/工具，需同时考虑既有实现、SQLBot 工具名映射及响应字段兼容性，并遵守上文「MCP 鉴权」约定（工具方法不收 token）。
+- **最小验证**：完成改动后优先跑与变更最相关的测试（如 `-Dtest=SqlbotMcpCompatControllerTest`、`-Dtest=OAuthServerControllerTest`），再视情况跑全量测试。
+- **文档同步**：接口路径、工具列表、请求/响应字段有变化时，及时更新模块 README 或 `askdata/integration/` 下对应对接文档。
 - **安全与合规**：不要提交密钥、token、证书等敏感信息。遵循仓库现有的安全约束。
 - **利用既有上下文**：本仓库已有 `docs/comet/changes/` 历史产物，可作为兼容性改动的参考案例，但不要照搬过时约定，需结合当前代码实际情况判断。
