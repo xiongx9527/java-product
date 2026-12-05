@@ -2,6 +2,7 @@ package com.xiongx9527.askdata.system.oauth;
 
 import cn.dev33.satoken.context.mock.SaTokenContextMockUtil;
 import cn.dev33.satoken.stp.StpUtil;
+import com.xiongx9527.askdata.common.i18n.MessageResolver;
 import com.xiongx9527.askdata.embedded.AssistantRepository;
 import com.xiongx9527.askdata.system.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -51,7 +52,10 @@ class OAuthServerControllerTest {
         app.put("app_secret", SECRET);
         app.put("oauth_redirect_uri", REDIRECT);
         when(assistantRepository.findByAppId(CLIENT_ID)).thenReturn(Optional.of(app));
-        controller = new OAuthServerController(properties, codeStore, assistantRepository, userRepository);
+        MessageResolver messageResolver = mock(MessageResolver.class);
+        when(messageResolver.get(anyString())).thenAnswer(inv -> inv.getArgument(0));
+        controller = new OAuthServerController(properties, codeStore, assistantRepository, userRepository,
+                messageResolver);
 
         MockHttpServletRequest req = new MockHttpServletRequest();
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));

@@ -4,6 +4,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.yomahub.akali.annotation.AkaliFallback;
 import com.yomahub.akali.enums.FlowGradeEnum;
 import com.yomahub.akali.strategy.AkaliFallbackContext;
+import com.xiongx9527.askdata.common.i18n.MessageResolver;
 import com.xiongx9527.askdata.common.util.Rows;
 import com.xiongx9527.askdata.embedded.AssistantRepository;
 import com.xiongx9527.askdata.system.repository.UserRepository;
@@ -45,15 +46,23 @@ public class OAuthServerController {
     private final OAuthAuthorizationCodeStore codeStore;
     private final AssistantRepository assistantRepository;
     private final UserRepository userRepository;
+    private final MessageResolver messageResolver;
 
     public OAuthServerController(OAuthClientProperties properties,
                                  OAuthAuthorizationCodeStore codeStore,
                                  AssistantRepository assistantRepository,
-                                 UserRepository userRepository) {
+                                 UserRepository userRepository,
+                                 MessageResolver messageResolver) {
         this.properties = properties;
         this.codeStore = codeStore;
         this.assistantRepository = assistantRepository;
         this.userRepository = userRepository;
+        this.messageResolver = messageResolver;
+    }
+
+    /** 解析 OAuth 错误消息（i18n key → 当前 locale 文案），不硬编码中文。 */
+    private String msg(String key) {
+        return messageResolver.get(key);
     }
 
     /** GET /oauth/authorize：授权入口，返回内嵌登录页的授权 HTML（兼容原 5 参数签名，供测试/内部调用）。 */
@@ -71,17 +80,17 @@ public class OAuthServerController {
                                             @RequestParam(value = "scope", required = false) String scope,
                                             @RequestParam Map<String, String> queryParams) {
         if (!properties.isEnabled()) {
-            return htmlError("OAuth 授权服务未启用", HttpStatus.SERVICE_UNAVAILABLE);
+            return htmlError(msg("oauth.service_unavailable"), HttpStatus.SERVICE_UNAVAILABLE);
         }
         if (!"code".equals(responseType)) {
-            return htmlError("不支持的 response_type，仅支持 code");
+            return htmlError(msg("oauth.unsupported_response_type"));
         }
         Map<String, Object> app = findClient(clientId);
         if (app == null) {
-            return htmlError("未注册的 client_id");
+            return htmlError(msg("oauth.invalid_client"));
         }
         if (!acceptsRedirect(app, redirectUri)) {
-            return htmlError("redirect_uri 与注册值不匹配");
+            return htmlError(msg("oauth.invalid_request"));
         }
         Map<String, String> params = new LinkedHashMap<>();
         params.put("client_id", clientId);
@@ -110,14 +119,14 @@ public class OAuthServerController {
             @RequestParam(value = "state", required = false) String state,
             @RequestParam(value = "scope", required = false) String scope) {
         if (!properties.isEnabled()) {
-            return oauthError("service_unavailable", "OAuth 授权服务未启用", HttpStatus.SERVICE_UNAVAILABLE);
+            return oauthError("service_unavailable", msg("oauth.service_unavailable"), HttpStatus.SERVICE_UNAVAILABLE);
         }
         Map<String, Object> app = findClient(clientId);
         if (app == null) {
-            return oauthError("invalid_client", "未注册的 client_id", HttpStatus.BAD_REQUEST);
+            return oauthError("invalid_client", msg("oauth.invalid_client"), HttpStatus.BAD_REQUEST);
         }
         if (!acceptsRedirect(app, redirectUri)) {
-            return oauthError("invalid_request", "redirect_uri 与注册值不匹配", HttpStatus.BAD_REQUEST);
+            return oauthError("invalid_request", msg("oauth.invalid_request"), HttpStatus.BAD_REQUEST);
         }
         // 身份统一从 Sa-Token 上下文读取（按 sa-token.token-name 自动解析，不写死 header key）
         String resolved = stripBearer(StpUtil.getTokenValue());
@@ -125,14 +134,14 @@ public class OAuthServerController {
         try {
             Object loginId = resolved == null ? null : StpUtil.getLoginIdByToken(resolved);
             if (loginId == null) {
-                return oauthError("access_denied", "登录态无效或已过期，请重新扫码登录", HttpStatus.UNAUTHORIZED);
+                return oauthError("access_denied", msg("oauth.access_denied"), HttpStatus.UNAUTHORIZED);
             }
             userId = Long.parseLong(String.valueOf(loginId));
         } catch (NumberFormatException e) {
-            return oauthError("access_denied", "无法解析登录用户", HttpStatus.UNAUTHORIZED);
+            return oauthError("access_denied", msg("oauth.user_parse_failed"), HttpStatus.UNAUTHORIZED);
         }
         if (userId <= 0L) {
-            return oauthError("access_denied", "无法解析登录用户", HttpStatus.UNAUTHORIZED);
+            return oauthError("access_denied", msg("oauth.user_parse_failed"), HttpStatus.UNAUTHORIZED);
         }
         String code = codeStore.issue(resolved, userId, clientId, redirectUri, scope,
                 properties.getCodeTtlSeconds());
@@ -154,10 +163,10 @@ public class OAuthServerController {
             @RequestParam(value = "client_secret", required = false) String clientSecret,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         if (!properties.isEnabled()) {
-            return oauthError("service_unavailable", "OAuth 授权服务未启用", HttpStatus.SERVICE_UNAVAILABLE);
+            return oauthError("service_unavailable", msg("oauth.service_unavailable"), HttpStatus.SERVICE_UNAVAILABLE);
         }
         if (!"authorization_code".equals(grantType)) {
-            return oauthError("unsupported_grant_type", "仅支持 authorization_code", HttpStatus.BAD_REQUEST);
+            return oauthError("unsupported_grant_type", msg("oauth.unsupported_grant_type"), HttpStatus.BAD_REQUEST);
         }
         String[] basic = parseBasic(authorization);
         if (basic != null) {
@@ -166,20 +175,18 @@ public class OAuthServerController {
         }
         Map<String, Object> app = findClient(clientId);
         if (app == null || !secretEquals(Rows.str(app, "app_secret"), clientSecret)) {
-            return oauthError("invalid_client", "客户端凭证无效", HttpStatus.UNAUTHORIZED);
+            return oauthError("invalid_client", msg("oauth.invalid_client_credentials"), HttpStatus.UNAUTHORIZED);
         }
         OAuthAuthorizationCodeStore.Entry entry = codeStore.consume(code, clientId, redirectUri);
         if (entry == null) {
-            return oauthError("invalid_grant", "授权码无效、已过期或已被使用", HttpStatus.BAD_REQUEST);
+            return oauthError("invalid_grant", msg("oauth.invalid_grant"), HttpStatus.BAD_REQUEST);
         }
         int expiresIn = properties.getAccessTokenTtlSeconds() > 0
                 ? properties.getAccessTokenTtlSeconds() : saTokenTimeout();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("access_token", entry.getToken());
-        // token_type 与 sa-token.token-prefix 保持一致（OAuth2 标准 Bearer 即取自该配置）
-        String tokenPrefix = cn.dev33.satoken.SaManager.getConfig().getTokenPrefix();
-        body.put("token_type", tokenPrefix == null || tokenPrefix.trim().isEmpty()
-                ? "Bearer" : tokenPrefix.trim());
+        // token_type 与 sa-token.token-prefix 保持一致
+        body.put("token_type", resolveTokenPrefix());
         body.put("expires_in", expiresIn);
         body.put("scope", entry.getScope() == null ? "" : entry.getScope());
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
@@ -194,7 +201,7 @@ public class OAuthServerController {
             String clientSecret, String authorization, AkaliFallbackContext context) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", "slow_down");
-        body.put("error_description", "请求过于频繁，请稍后重试");
+        body.put("error_description", msg("oauth.slow_down"));
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header("Retry-After", "1")
                 .contentType(MediaType.APPLICATION_JSON).body(body);
@@ -204,22 +211,22 @@ public class OAuthServerController {
     @GetMapping(value = "/userinfo", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> userinfo() {
         if (!properties.isEnabled()) {
-            return oauthError("service_unavailable", "OAuth 授权服务未启用", HttpStatus.SERVICE_UNAVAILABLE);
+            return oauthError("service_unavailable", msg("oauth.service_unavailable"), HttpStatus.SERVICE_UNAVAILABLE);
         }
         String token = stripBearer(StpUtil.getTokenValue());
         long uid;
         try {
             Object loginId = (token == null || token.isEmpty()) ? null : StpUtil.getLoginIdByToken(token);
             if (loginId == null) {
-                return oauthError("invalid_token", "access_token 无效或已过期", HttpStatus.UNAUTHORIZED);
+                return oauthError("invalid_token", msg("oauth.invalid_token"), HttpStatus.UNAUTHORIZED);
             }
             uid = Long.parseLong(String.valueOf(loginId));
         } catch (NumberFormatException e) {
-            return oauthError("invalid_token", "无法解析 token 对应的用户", HttpStatus.UNAUTHORIZED);
+            return oauthError("invalid_token", msg("oauth.token_user_parse_failed"), HttpStatus.UNAUTHORIZED);
         }
         Optional<Map<String, Object>> row = userRepository.findById(uid);
         if (!row.isPresent()) {
-            return oauthError("invalid_token", "token 对应的用户不存在", HttpStatus.UNAUTHORIZED);
+            return oauthError("invalid_token", msg("oauth.token_user_not_found"), HttpStatus.UNAUTHORIZED);
         }
         Map<String, Object> user = row.get();
         Map<String, Object> body = new LinkedHashMap<>();
@@ -273,14 +280,19 @@ public class OAuthServerController {
         return value == null ? "" : String.valueOf(value);
     }
 
+    /** 读取 sa-token.token-prefix（缺省 Bearer），供 token_type 与前端授权请求头共用。 */
+    static String resolveTokenPrefix() {
+        String configured = cn.dev33.satoken.SaManager.getConfig().getTokenPrefix();
+        return configured == null || configured.trim().isEmpty() ? "Bearer" : configured.trim();
+    }
+
     /** 剥离 sa-token.token-prefix 前缀（缺省 Bearer），与框架 sa-token-login provider 口径一致。 */
     static String stripBearer(String value) {
         if (value == null) {
             return null;
         }
         String trimmed = value.trim();
-        String configured = cn.dev33.satoken.SaManager.getConfig().getTokenPrefix();
-        String prefix = configured == null || configured.trim().isEmpty() ? "Bearer" : configured.trim();
+        String prefix = resolveTokenPrefix();
         if (trimmed.regionMatches(true, 0, prefix + " ", 0, prefix.length() + 1)) {
             return trimmed.substring(prefix.length() + 1).trim();
         }
@@ -328,13 +340,15 @@ public class OAuthServerController {
         return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
     }
 
-    private static ResponseEntity<String> htmlError(String message) {
+    private ResponseEntity<String> htmlError(String message) {
         return htmlError(message, HttpStatus.BAD_REQUEST);
     }
 
-    private static ResponseEntity<String> htmlError(String message, HttpStatus status) {
+    private ResponseEntity<String> htmlError(String message, HttpStatus status) {
+        String title = msg("oauth.error_title");
         String html = "<!DOCTYPE html><html lang=\"zh\"><head><meta charset=\"utf-8\">"
-                + "<title>授权失败</title></head><body><h3>授权失败</h3><p>" + esc(message) + "</p></body></html>";
+                + "<title>" + esc(title) + "</title></head><body><h3>" + esc(title) + "</h3><p>"
+                + esc(message) + "</p></body></html>";
         return ResponseEntity.status(status).contentType(MediaType.TEXT_HTML).body(html);
     }
 
@@ -451,15 +465,15 @@ public class OAuthServerController {
         }
         String loginFrameCss = injectCss.toString();
         return "<!DOCTYPE html><html lang=\"zh\"><head><meta charset=\"utf-8\">"
-                + "<title>授权 - askdata</title>"
+                + "<title>" + esc(msg("oauth.page_title")) + "</title>"
                 + "<style>html,body{margin:0;padding:0;height:100%;font-family:sans-serif;color:#222}"
                 + "#box{height:100%;display:flex;flex-direction:column;box-sizing:border-box;"
                 + "padding:" + style.padding + ";background:" + style.background + "}"
                 + "h3{margin:0 0 8px;font-size:" + style.titleSize + (style.showTitle ? "" : ";display:none") + "}"
                 + "#msg{color:#666;font-size:" + style.descSize + ";margin:0 0 8px" + (style.showDesc ? "" : ";display:none") + "}"
                 + "iframe{flex:1;width:100%;border:0;min-height:0}</style></head><body><div id=\"box\">"
-                + "<h3>授权外部应用访问 askdata</h3>"
-                + "<p id=\"msg\">请在下方窗口扫码或输入账号登录，登录后将自动完成授权…</p>"
+                + "<h3>" + esc(msg("oauth.page_heading")) + "</h3>"
+                + "<p id=\"msg\">" + esc(msg("oauth.page_hint")) + "</p>"
                 + "<iframe id=\"loginFrame\" src=\"/#/login\"></iframe></div>"
                 + "<script>(function(){"
                 // 登录 iframe 登录后跳到 /chat（带左侧历史栏），这里注入样式：隐藏历史栏 + 登录主框居中/尺寸。
@@ -486,12 +500,15 @@ public class OAuthServerController {
                 + "var sep=redirect.indexOf('?')>=0?'&':'?';"
                 + "window.location.href=redirect+sep+'code='+encodeURIComponent(code)"
                 + "+(state?'&state='+encodeURIComponent(state):'');}"
+                + "var tokenHeader=" + quote(cn.dev33.satoken.SaManager.getConfig().getTokenName()) + ";"
+                + "var tokenPrefix=" + quote(resolveTokenPrefix()) + ";"
                 + "setInterval(function(){if(done)return;var t=findToken();if(!t)return;"
-                + "fetch(confirmUrl,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},"
-                + "body:'token='+encodeURIComponent(t)}).then(function(r){return r.json();})"
+                + "var headers={'Content-Type':'application/x-www-form-urlencoded'};"
+                + "headers[tokenHeader]=tokenPrefix+' '+t;"
+                + "fetch(confirmUrl,{method:'POST',headers:headers}).then(function(r){return r.json();})"
                 + ".then(function(d){var p=(d&&d.data&&typeof d.data==='object')?d.data:d;"
                 + "if(p&&p.code&&typeof p.code==='string')finish(p.code,p.redirect_uri,p.state);"
-                + "else if(p&&p.error){document.getElementById('msg').textContent='授权失败：'+(p.error_description||p.error);}})"
+                + "else if(p&&p.error){document.getElementById('msg').textContent=" + quote(msg("oauth.error_prefix")) + "+(p.error_description||p.error);}})"
                 + ".catch(function(){});},800);})();</script></body></html>";
     }
 
