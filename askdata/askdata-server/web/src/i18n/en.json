@@ -712,6 +712,7 @@
     "application_name": "Application name",
     "application_description": "Application description",
     "cross_domain_settings": "Cross-domain settings",
+    "oauth_redirect_uri_placeholder": "One per line, or separate multiple callback URLs with ;\nhttps://example.com/oauth/callback",
     "enableCustomModel": "Use specified model",
     "useModel": "Use model",
     "defaultModel": "Default model",

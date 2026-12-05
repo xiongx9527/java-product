@@ -60,6 +60,7 @@ const defaultEmbedded = {
   description: '',
   configuration: '',
   domain: '',
+  oauth_redirect_uri: '',
   enable_custom_model: false,
   custom_model: '',
 }
@@ -826,6 +827,17 @@ const saveHandler = () => {
                   :autosize="{ minRows: 2 }"
                   clearable
                   :placeholder="$t('embedded.third_party_address')"
+                  autocomplete="off"
+                />
+              </el-form-item>
+
+              <el-form-item prop="oauth_redirect_uri" label="OAuth 回调地址">
+                <el-input
+                  v-model="currentEmbedded.oauth_redirect_uri"
+                  type="textarea"
+                  :autosize="{ minRows: 2, maxRows: 6 }"
+                  clearable
+                  :placeholder="t('embedded.oauth_redirect_uri_placeholder')"
                   autocomplete="off"
                 />
               </el-form-item>

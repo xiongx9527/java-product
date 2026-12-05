@@ -72,6 +72,21 @@ class OAuthServerControllerTest {
     }
 
     @Test
+    void authorizeAcceptsMultipleRedirectUris() {
+        // 用 ; 和换行配置多个回调地址，任一逐字匹配应通过；不在列表中的仍拒绝
+        Map<String, Object> app = new java.util.HashMap<>();
+        app.put("app_id", CLIENT_ID);
+        app.put("app_secret", SECRET);
+        app.put("oauth_redirect_uri", "https://a.example.com/cb;\nhttps://b.example.com/cb; https://c.example.com/cb");
+        when(assistantRepository.findByAppId(CLIENT_ID)).thenReturn(Optional.of(app));
+
+        assertEquals(200, controller.authorize(CLIENT_ID, "https://a.example.com/cb", "code", "", "").getStatusCodeValue());
+        assertEquals(200, controller.authorize(CLIENT_ID, "https://b.example.com/cb", "code", "", "").getStatusCodeValue());
+        assertEquals(200, controller.authorize(CLIENT_ID, "https://c.example.com/cb", "code", "", "").getStatusCodeValue());
+        assertEquals(400, controller.authorize(CLIENT_ID, "https://evil.example.com/cb", "code", "", "").getStatusCodeValue());
+    }
+
+    @Test
     void disabledServerRejectsAllEndpoints() {
         properties.setEnabled(false);
         assertEquals(503, controller.authorize(CLIENT_ID, REDIRECT, "code", "", "").getStatusCodeValue());

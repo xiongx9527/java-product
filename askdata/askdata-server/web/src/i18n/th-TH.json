@@ -712,6 +712,7 @@
     "application_name": "ชื่อแอปพลิเคชัน",
     "application_description": "คำอธิบายแอปพลิเคชัน",
     "cross_domain_settings": "การตั้งค่าข้ามโดเมน",
+    "oauth_redirect_uri_placeholder": "บรรทัดละรายการ หรือคั่นหลาย URL ด้วย ;\nhttps://example.com/oauth/callback",
     "enableCustomModel": "ใช้โมเดลที่กำหนดเอง",
     "useModel": "ใช้โมเดล",
     "defaultModel": "โมเดลเริ่มต้น",

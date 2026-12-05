@@ -253,6 +253,19 @@ askdata:
     code-ttl-seconds: ${ASKDATA_OAUTH_CODE_TTL_SECONDS:300}
     # <=0 时跟随 sa-token.timeout（缺省 8 天）。
     access-token-ttl-seconds: ${ASKDATA_OAUTH_ACCESS_TOKEN_TTL_SECONDS:0}
+    # 授权页样式：预设 standard / compact / minimal / card，缺省 standard。
+    # 细调项留空表示跟随预设；非空则覆盖（也可用 URL 参数 style/padding/bg/title-size/desc-size/show-title/show-desc 单次覆盖）。
+    authorize-style: ${ASKDATA_OAUTH_AUTHORIZE_STYLE:standard}
+    authorize-show-title: ${ASKDATA_OAUTH_AUTHORIZE_SHOW_TITLE:}
+    authorize-show-desc: ${ASKDATA_OAUTH_AUTHORIZE_SHOW_DESC:}
+    authorize-padding: ${ASKDATA_OAUTH_AUTHORIZE_PADDING:}
+    authorize-title-size: ${ASKDATA_OAUTH_AUTHORIZE_TITLE_SIZE:}
+    authorize-desc-size: ${ASKDATA_OAUTH_AUTHORIZE_DESC_SIZE:}
+    authorize-bg-color: ${ASKDATA_OAUTH_AUTHORIZE_BG_COLOR:}
+    # 登录 iframe 主框：是否居中（隐藏左侧图片区）、宽度、内边距
+    authorize-login-center: ${ASKDATA_OAUTH_AUTHORIZE_LOGIN_CENTER:}
+    authorize-login-box-width: ${ASKDATA_OAUTH_AUTHORIZE_LOGIN_BOX_WIDTH:}
+    authorize-login-box-padding: ${ASKDATA_OAUTH_AUTHORIZE_LOGIN_BOX_PADDING:}
 
 
 # MCP server：复用 fw-plus 封装（fw-plus-ai-mcp-server-spring-boot-starter），取代手写 JSON-RPC。

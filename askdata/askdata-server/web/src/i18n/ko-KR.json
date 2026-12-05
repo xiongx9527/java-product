@@ -712,6 +712,7 @@
     "application_name": "애플리케이션 이름",
     "application_description": "애플리케이션 설명",
     "cross_domain_settings": "교차 도메인 설정",
+    "oauth_redirect_uri_placeholder": "한 줄에 하나 또는 ; 로 여러 콜백 URL 구분\nhttps://example.com/oauth/callback",
     "enableCustomModel": "지정된 모델 사용",
     "useModel": "사용 모델",
     "defaultModel": "기본 모델",

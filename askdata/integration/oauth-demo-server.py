@@ -73,6 +73,7 @@ class Handler(BaseHTTPRequestHandler):
                 "response_type": "code",
                 "state": state,
                 "scope": "read",
+                "style": "compact",
             })
             # 直接跳 OAuth2 授权页（用户会看到 askdata 登录）
             self._redirect(ASKDATA + "/api/v1/oauth/authorize?" + params)
@@ -102,17 +103,21 @@ class Handler(BaseHTTPRequestHandler):
             self._html("<h3>404</h3>")
 
     def _post_to_opener(self, token, state):
-        """弹窗授权成功：把 token 通过 postMessage 回传父页面，然后关闭弹窗。"""
+        """授权成功：postMessage 回传宿主页面。iframe 场景用 parent，弹窗场景用 opener。"""
         page = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>授权完成</title></head><body>
 <p>授权完成，正在返回…</p>
 <script>
 (function(){
   var msg = {type:'oauth_done', token:%s, state:%s};
-  if (window.opener) {
+  // iframe 内嵌场景：parent 就是宿主页面（局部刷新，宿主页面不跳转）
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage(msg, '*');
+  } else if (window.opener) {
+    // 弹窗场景兜底
     window.opener.postMessage(msg, '*');
     window.close();
   } else {
-    document.body.innerText = '请在宿主页面中打开（无 opener，无法回传）';
+    document.body.innerText = '授权完成（无宿主页面可回传）';
   }
 })();
 </script></body></html>""" % (json.dumps(token), json.dumps(state))

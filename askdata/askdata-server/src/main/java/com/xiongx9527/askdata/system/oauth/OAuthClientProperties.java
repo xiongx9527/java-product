@@ -26,10 +26,45 @@ public class OAuthClientProperties {
     /** access_token 有效期（秒）。<=0 时跟随 sa-token.timeout（缺省 8 天）。 */
     private int accessTokenTtlSeconds = 0;
 
+    /** 授权页预设样式：standard / compact / minimal / card，缺省 standard。 */
+    private String authorizeStyle = "standard";
+
+    /** 以下细调项：null 表示跟随预设样式；非空则覆盖。 */
+    private String authorizeShowTitle;
+    private String authorizeShowDesc;
+    private String authorizePadding;
+    private String authorizeTitleSize;
+    private String authorizeDescSize;
+    private String authorizeBgColor;
+    /** 登录 iframe 主框细调：居中（隐藏左侧图片区）、宽度、内边距。 */
+    private String authorizeLoginCenter;
+    private String authorizeLoginBoxWidth;
+    private String authorizeLoginBoxPadding;
+
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
     public int getCodeTtlSeconds() { return codeTtlSeconds; }
     public void setCodeTtlSeconds(int codeTtlSeconds) { this.codeTtlSeconds = codeTtlSeconds; }
     public int getAccessTokenTtlSeconds() { return accessTokenTtlSeconds; }
     public void setAccessTokenTtlSeconds(int accessTokenTtlSeconds) { this.accessTokenTtlSeconds = accessTokenTtlSeconds; }
+    public String getAuthorizeStyle() { return authorizeStyle; }
+    public void setAuthorizeStyle(String authorizeStyle) { this.authorizeStyle = authorizeStyle; }
+    public String getAuthorizeShowTitle() { return authorizeShowTitle; }
+    public void setAuthorizeShowTitle(String authorizeShowTitle) { this.authorizeShowTitle = authorizeShowTitle; }
+    public String getAuthorizeShowDesc() { return authorizeShowDesc; }
+    public void setAuthorizeShowDesc(String authorizeShowDesc) { this.authorizeShowDesc = authorizeShowDesc; }
+    public String getAuthorizePadding() { return authorizePadding; }
+    public void setAuthorizePadding(String authorizePadding) { this.authorizePadding = authorizePadding; }
+    public String getAuthorizeTitleSize() { return authorizeTitleSize; }
+    public void setAuthorizeTitleSize(String authorizeTitleSize) { this.authorizeTitleSize = authorizeTitleSize; }
+    public String getAuthorizeDescSize() { return authorizeDescSize; }
+    public void setAuthorizeDescSize(String authorizeDescSize) { this.authorizeDescSize = authorizeDescSize; }
+    public String getAuthorizeBgColor() { return authorizeBgColor; }
+    public void setAuthorizeBgColor(String authorizeBgColor) { this.authorizeBgColor = authorizeBgColor; }
+    public String getAuthorizeLoginCenter() { return authorizeLoginCenter; }
+    public void setAuthorizeLoginCenter(String authorizeLoginCenter) { this.authorizeLoginCenter = authorizeLoginCenter; }
+    public String getAuthorizeLoginBoxWidth() { return authorizeLoginBoxWidth; }
+    public void setAuthorizeLoginBoxWidth(String authorizeLoginBoxWidth) { this.authorizeLoginBoxWidth = authorizeLoginBoxWidth; }
+    public String getAuthorizeLoginBoxPadding() { return authorizeLoginBoxPadding; }
+    public void setAuthorizeLoginBoxPadding(String authorizeLoginBoxPadding) { this.authorizeLoginBoxPadding = authorizeLoginBoxPadding; }
 }

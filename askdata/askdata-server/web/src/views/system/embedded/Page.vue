@@ -624,7 +624,9 @@ const copyCode = (row: any, key: any = 'app_secret') => {
       <el-form-item prop="oauth_redirect_uri" label="OAuth 回调地址">
         <el-input
           v-model="pageForm.oauth_redirect_uri"
-          placeholder="https://example.com/oauth/callback"
+          type="textarea"
+          :autosize="{ minRows: 2, maxRows: 6 }"
+          :placeholder="t('embedded.oauth_redirect_uri_placeholder')"
           autocomplete="off"
           clearable
         />

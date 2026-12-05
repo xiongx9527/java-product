@@ -712,6 +712,7 @@
     "application_name": "应用名称",
     "application_description": "应用描述",
     "cross_domain_settings": "跨域设置",
+    "oauth_redirect_uri_placeholder": "每行一个，或用 ; 分隔多个回调地址\nhttps://example.com/oauth/callback",
     "enableCustomModel": "使用指定大模型",
     "useModel": "使用模型",
     "defaultModel": "默认模型",

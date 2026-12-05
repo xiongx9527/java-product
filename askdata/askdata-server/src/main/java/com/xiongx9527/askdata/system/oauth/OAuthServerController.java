@@ -29,7 +29,7 @@ import java.util.Optional;
  * <p>askdata 作为授权服务器：
  * <ul>
  *   <li>client_id / client_secret 复用应用的 {@code app_id} / {@code app_secret}（不单独配置）；</li>
- *   <li>redirect_uri 取自应用的 {@code oauth_redirect_uri} 字段，逐字匹配防开放重定向；</li>
+ *   <li>redirect_uri 取自应用的 {@code oauth_redirect_uri} 字段，支持用 ; 或换行配置多个，逐字匹配防开放重定向；</li>
  *   <li>access_token 复用 Sa-Token，MCP（sa-token-login provider）零改造识别。</li>
  * </ul>
  *
@@ -56,13 +56,20 @@ public class OAuthServerController {
         this.userRepository = userRepository;
     }
 
-    /** GET /oauth/authorize：授权入口，返回内嵌登录页的授权 HTML。 */
+    /** GET /oauth/authorize：授权入口，返回内嵌登录页的授权 HTML（兼容原 5 参数签名，供测试/内部调用）。 */
+    public ResponseEntity<String> authorize(String clientId, String redirectUri, String responseType,
+                                            String state, String scope) {
+        return authorize(clientId, redirectUri, responseType, state, scope, java.util.Collections.emptyMap());
+    }
+
+    /** GET /oauth/authorize：带样式参数的授权入口（queryParams 支持 style/padding/bg/... 单次覆盖）。 */
     @GetMapping(value = "/authorize", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> authorize(@RequestParam(value = "client_id", required = false) String clientId,
                                             @RequestParam(value = "redirect_uri", required = false) String redirectUri,
                                             @RequestParam(value = "response_type", required = false) String responseType,
                                             @RequestParam(value = "state", required = false) String state,
-                                            @RequestParam(value = "scope", required = false) String scope) {
+                                            @RequestParam(value = "scope", required = false) String scope,
+                                            @RequestParam Map<String, String> queryParams) {
         if (!properties.isEnabled()) {
             return htmlError("OAuth 授权服务未启用", HttpStatus.SERVICE_UNAVAILABLE);
         }
@@ -81,6 +88,17 @@ public class OAuthServerController {
         params.put("redirect_uri", redirectUri);
         params.put("state", state == null ? "" : state);
         params.put("scope", scope == null ? "" : scope);
+        // 样式参数（URL 单次覆盖，用于 demo 控制嵌入样式）
+        putIfPresent(params, "style", queryParams.get("style"));
+        putIfPresent(params, "padding", queryParams.get("padding"));
+        putIfPresent(params, "bg", queryParams.get("bg"));
+        putIfPresent(params, "title-size", queryParams.get("title-size"));
+        putIfPresent(params, "desc-size", queryParams.get("desc-size"));
+        putIfPresent(params, "show-title", queryParams.get("show-title"));
+        putIfPresent(params, "show-desc", queryParams.get("show-desc"));
+        putIfPresent(params, "login-center", queryParams.get("login-center"));
+        putIfPresent(params, "login-box-width", queryParams.get("login-box-width"));
+        putIfPresent(params, "login-box-padding", queryParams.get("login-box-padding"));
         return ResponseEntity.ok().contentType(MediaType.TEXT_HTML).body(authorizePage(params));
     }
 
@@ -224,13 +242,26 @@ public class OAuthServerController {
         return assistantRepository.findByAppId(clientId.trim()).orElse(null);
     }
 
-    /** redirect_uri 逐字匹配应用配置的 oauth_redirect_uri（防开放重定向）。 */
+    /**
+     * redirect_uri 逐字匹配应用配置的 oauth_redirect_uri（防开放重定向）。
+     * 支持多个回调地址：用 ; 或换行分隔，任一逐字相等即通过；仍为精确匹配，不放宽为域名/前缀匹配。
+     */
     private static boolean acceptsRedirect(Map<String, Object> app, String redirectUri) {
         if (redirectUri == null || redirectUri.trim().isEmpty()) {
             return false;
         }
         String registered = Rows.str(app, "oauth_redirect_uri");
-        return registered != null && !registered.isEmpty() && registered.equals(redirectUri.trim());
+        if (registered == null || registered.isEmpty()) {
+            return false;
+        }
+        String target = redirectUri.trim();
+        String[] candidates = registered.split("[;\\r\\n]+");
+        for (String candidate : candidates) {
+            if (candidate != null && target.equals(candidate.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private int saTokenTimeout() {
@@ -308,6 +339,90 @@ public class OAuthServerController {
         return ResponseEntity.status(status).contentType(MediaType.TEXT_HTML).body(html);
     }
 
+    /** 授权页样式：预设 + 细调后的最终值。 */
+    private static final class Style {
+        String padding;
+        String background;
+        String titleSize;
+        String descSize;
+        boolean showTitle;
+        boolean showDesc;
+        // 登录 iframe 主框：是否居中（隐藏左侧图片区）、宽度、内边距
+        boolean loginCenter;
+        String loginBoxWidth;
+        String loginBoxPadding;
+    }
+
+    /**
+     * 解析授权页样式：先取预设，再用细调项覆盖。
+     * 优先级：URL 参数（style/padding/bg/title-size/desc-size/show-title/show-desc） > 全局细调配置 > 预设。
+     * 预设：standard 独立页 / compact 嵌入小面板 / minimal 极简 / card 卡片。
+     */
+    private Style resolveStyle(Map<String, String> params) {
+        String preset = param(params, "style", properties.getAuthorizeStyle());
+        if (preset == null || preset.isEmpty()) preset = "standard";
+
+        Style s = new Style();
+        switch (preset) {
+            case "compact": // 嵌入小面板：隐藏标题说明、内边距归零，登录框占满
+                s.padding = "0"; s.background = "#fff";
+                s.titleSize = "16px"; s.descSize = "13px";
+                s.showTitle = false; s.showDesc = false;
+                s.loginCenter = true; s.loginBoxWidth = "400px"; s.loginBoxPadding = "28px";
+                break;
+            case "minimal": // 极简：留标题、去说明、内边距收紧
+                s.padding = "8px 12px"; s.background = "#fff";
+                s.titleSize = "14px"; s.descSize = "12px";
+                s.showTitle = true; s.showDesc = false;
+                s.loginCenter = true; s.loginBoxWidth = "420px"; s.loginBoxPadding = "28px";
+                break;
+            case "card": // 卡片：居中卡片、背景灰底
+                s.padding = "20px"; s.background = "#f5f6f8";
+                s.titleSize = "16px"; s.descSize = "13px";
+                s.showTitle = true; s.showDesc = true;
+                s.loginCenter = true; s.loginBoxWidth = "440px"; s.loginBoxPadding = "32px";
+                break;
+            case "standard": // 独立页：标题 + 说明（保留登录页原布局，含左侧图片区）
+            default:
+                s.padding = "16px 20px"; s.background = "#fff";
+                s.titleSize = "16px"; s.descSize = "13px";
+                s.showTitle = true; s.showDesc = true;
+                s.loginCenter = false; s.loginBoxWidth = "480px"; s.loginBoxPadding = "40px";
+                break;
+        }
+
+        // 全局细调配置覆盖预设
+        s.padding = override(params, "padding", properties.getAuthorizePadding(), s.padding);
+        s.background = override(params, "bg", properties.getAuthorizeBgColor(), s.background);
+        s.titleSize = override(params, "title-size", properties.getAuthorizeTitleSize(), s.titleSize);
+        s.descSize = override(params, "desc-size", properties.getAuthorizeDescSize(), s.descSize);
+        s.showTitle = boolOverride(params, "show-title", properties.getAuthorizeShowTitle(), s.showTitle);
+        s.showDesc = boolOverride(params, "show-desc", properties.getAuthorizeShowDesc(), s.showDesc);
+        s.loginCenter = boolOverride(params, "login-center", properties.getAuthorizeLoginCenter(), s.loginCenter);
+        s.loginBoxWidth = override(params, "login-box-width", properties.getAuthorizeLoginBoxWidth(), s.loginBoxWidth);
+        s.loginBoxPadding = override(params, "login-box-padding", properties.getAuthorizeLoginBoxPadding(), s.loginBoxPadding);
+        return s;
+    }
+
+    private void putIfPresent(Map<String, String> params, String key, String value) {
+        if (value != null && !value.isEmpty()) params.put(key, value);
+    }
+
+    private String param(Map<String, String> params, String key, String fallback) {
+        String v = params.get(key);
+        return v != null && !v.isEmpty() ? v : fallback;
+    }
+
+    private String override(Map<String, String> params, String key, String config, String current) {
+        String v = param(params, key, config);
+        return v != null && !v.isEmpty() ? v : current;
+    }
+
+    private boolean boolOverride(Map<String, String> params, String key, String config, boolean current) {
+        String v = param(params, key, config);
+        return v == null || v.isEmpty() ? current : Boolean.parseBoolean(v);
+    }
+
     private static String esc(String text) {
         return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;")
                 .replace(">", "&gt;").replace("\"", "&quot;");
@@ -320,16 +435,45 @@ public class OAuthServerController {
                 + "&redirect_uri=" + enc(params.get("redirect_uri"))
                 + "&state=" + enc(params.get("state"))
                 + "&scope=" + enc(params.get("scope"));
+        // 样式：预设（standard/compact/minimal/card）+ 细调覆盖（配置或 URL 参数 style/padding/...）。
+        // 满足独立页、嵌入小面板、极简、卡片等各种场景；改样式只需调配置，不用重新打包。
+        Style style = resolveStyle(params);
+        // 注入到登录 iframe 的样式：隐藏历史栏/菜单；按 loginCenter 决定主框是否居中（隐藏左侧图片区），
+        // 并用 loginBoxWidth/loginBoxPadding 调整主框尺寸。
+        StringBuilder injectCss = new StringBuilder(
+                ".chat-container-left,.show-history_icon,.hidden-sidebar-btn,.left-side{display:none!important}");
+        if (style.loginCenter) {
+            injectCss.append(".login-image-content{display:none!important}")
+                    .append(".login-container>.login-content{flex:1!important}")
+                    .append(".login-form{width:").append(style.loginBoxWidth).append("!important;")
+                    .append("max-width:calc(100% - 32px)!important;")
+                    .append("padding:").append(style.loginBoxPadding).append("!important}")
+                    .append(".login-content>.login-right{width:100%!important}");
+        }
+        String loginFrameCss = injectCss.toString();
         return "<!DOCTYPE html><html lang=\"zh\"><head><meta charset=\"utf-8\">"
                 + "<title>授权 - askdata</title>"
-                + "<style>body{font-family:sans-serif;margin:24px;color:#222}"
-                + "#box{max-width:520px;margin:auto;border:1px solid #ddd;border-radius:8px;padding:20px}"
-                + "iframe{width:100%;height:480px;border:0;margin-top:12px}"
-                + "#msg{color:#666;font-size:14px}</style></head><body><div id=\"box\">"
+                + "<style>html,body{margin:0;padding:0;height:100%;font-family:sans-serif;color:#222}"
+                + "#box{height:100%;display:flex;flex-direction:column;box-sizing:border-box;"
+                + "padding:" + style.padding + ";background:" + style.background + "}"
+                + "h3{margin:0 0 8px;font-size:" + style.titleSize + (style.showTitle ? "" : ";display:none") + "}"
+                + "#msg{color:#666;font-size:" + style.descSize + ";margin:0 0 8px" + (style.showDesc ? "" : ";display:none") + "}"
+                + "iframe{flex:1;width:100%;border:0;min-height:0}</style></head><body><div id=\"box\">"
                 + "<h3>授权外部应用访问 askdata</h3>"
                 + "<p id=\"msg\">请在下方窗口扫码或输入账号登录，登录后将自动完成授权…</p>"
                 + "<iframe id=\"loginFrame\" src=\"/#/login\"></iframe></div>"
                 + "<script>(function(){"
+                // 登录 iframe 登录后跳到 /chat（带左侧历史栏），这里注入样式：隐藏历史栏 + 登录主框居中/尺寸。
+                // 授权页与登录 iframe 同域，可直接访问 contentDocument；SPA 路由切换不重载 document，注入一次即可。
+                + "var lf=document.getElementById('loginFrame');"
+                + "function injectLoginCss(){try{var d=lf.contentDocument;if(!d||!d.head)return;"
+                + "if(d.getElementById('__askdata_login_style'))return;"
+                + "var s=d.createElement('style');s.id='__askdata_login_style';"
+                + "s.textContent=" + quote(loginFrameCss) + ";"
+                + "d.head.appendChild(s);}catch(e){}}"
+                + "lf.addEventListener('load',function(){injectLoginCss();var t=setInterval(injectLoginCss,400);"
+                + "setTimeout(function(){clearInterval(t);},300000);});"
+                + "setInterval(injectLoginCss,1000);"
                 + "var confirmUrl=" + quote(confirmUrl) + ";"
                 + "var done=false;"
                 + "function unwrap(v){if(!v)return null;var x=v;try{var o=JSON.parse(x);"

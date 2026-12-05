@@ -124,6 +124,8 @@ services:
       ASKDATA_DEBOUNCE_WINDOW_MS: "1000"
       # OAuth 2.0 授权服务器（外部连接器真人授权接入）
       ASKDATA_OAUTH_ENABLED: "true"
+      # 授权页样式预设：standard / compact / minimal / card（细调项见 application.yaml，按需加环境变量覆盖）。
+      ASKDATA_OAUTH_AUTHORIZE_STYLE: "compact"
       ASKDATA_CLUSTER_ENABLED: "true"
       FILE_STORAGE_PLATFORM: minio
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minio}
