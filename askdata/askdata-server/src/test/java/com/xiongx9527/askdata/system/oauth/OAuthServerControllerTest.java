@@ -1,5 +1,6 @@
 package com.xiongx9527.askdata.system.oauth;
 
+import cn.dev33.satoken.context.mock.SaTokenContextMockUtil;
 import cn.dev33.satoken.stp.StpUtil;
 import com.xiongx9527.askdata.embedded.AssistantRepository;
 import com.xiongx9527.askdata.system.repository.UserRepository;
@@ -54,11 +55,14 @@ class OAuthServerControllerTest {
 
         MockHttpServletRequest req = new MockHttpServletRequest();
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
+        // userinfo/confirm 从 StpUtil.getTokenValue 读身份，需 Sa-Token 上下文
+        SaTokenContextMockUtil.setMockContext();
     }
 
     @AfterEach
     void tearDown() {
         RequestContextHolder.resetRequestAttributes();
+        SaTokenContextMockUtil.clearContext();
     }
 
     @Test
@@ -90,15 +94,17 @@ class OAuthServerControllerTest {
     void disabledServerRejectsAllEndpoints() {
         properties.setEnabled(false);
         assertEquals(503, controller.authorize(CLIENT_ID, REDIRECT, "code", "", "").getStatusCodeValue());
-        assertEquals(503, controller.confirm(CLIENT_ID, REDIRECT, "", "", "token", null).getStatusCodeValue());
+        assertEquals(503, controller.confirm(CLIENT_ID, REDIRECT, "", "").getStatusCodeValue());
         assertEquals(503, controller.token("authorization_code", "code", REDIRECT, CLIENT_ID, SECRET, null).getStatusCodeValue());
-        assertEquals(503, controller.userinfo(null, null).getStatusCodeValue());
+        assertEquals(503, controller.userinfo().getStatusCodeValue());
     }
 
     @Test
     void confirmRejectsInvalidToken() {
+        // 身份统一从 Sa-Token 上下文读取；设置无效令牌验证拒绝
+        StpUtil.setTokenValue("invalid-token");
         ResponseEntity<Map<String, Object>> resp = controller.confirm(
-                CLIENT_ID, REDIRECT, "", "", "invalid-token", null);
+                CLIENT_ID, REDIRECT, "", "");
         assertEquals(401, resp.getStatusCodeValue());
         assertEquals("access_denied", resp.getBody().get("error"));
     }
@@ -156,7 +162,8 @@ class OAuthServerControllerTest {
 
     @Test
     void userinfoRejectsInvalidToken() {
-        ResponseEntity<Map<String, Object>> resp = controller.userinfo("Bearer invalid-token", null);
+        StpUtil.setTokenValue("invalid-token");
+        ResponseEntity<Map<String, Object>> resp = controller.userinfo();
         assertEquals(401, resp.getStatusCodeValue());
         assertEquals("invalid_token", resp.getBody().get("error"));
     }

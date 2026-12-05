@@ -108,9 +108,7 @@ public class OAuthServerController {
             @RequestParam(value = "client_id", required = false) String clientId,
             @RequestParam(value = "redirect_uri", required = false) String redirectUri,
             @RequestParam(value = "state", required = false) String state,
-            @RequestParam(value = "scope", required = false) String scope,
-            @RequestParam(value = "token", required = false) String token,
-            @RequestHeader(value = "X-SQLBOT-TOKEN", required = false) String headerToken) {
+            @RequestParam(value = "scope", required = false) String scope) {
         if (!properties.isEnabled()) {
             return oauthError("service_unavailable", "OAuth 授权服务未启用", HttpStatus.SERVICE_UNAVAILABLE);
         }
@@ -121,8 +119,8 @@ public class OAuthServerController {
         if (!acceptsRedirect(app, redirectUri)) {
             return oauthError("invalid_request", "redirect_uri 与注册值不匹配", HttpStatus.BAD_REQUEST);
         }
-        String resolved = token != null && !token.trim().isEmpty()
-                ? token.trim() : stripBearer(headerToken);
+        // 身份统一从 Sa-Token 上下文读取（按 sa-token.token-name 自动解析，不写死 header key）
+        String resolved = stripBearer(StpUtil.getTokenValue());
         long userId;
         try {
             Object loginId = resolved == null ? null : StpUtil.getLoginIdByToken(resolved);
@@ -178,7 +176,10 @@ public class OAuthServerController {
                 ? properties.getAccessTokenTtlSeconds() : saTokenTimeout();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("access_token", entry.getToken());
-        body.put("token_type", "Bearer");
+        // token_type 与 sa-token.token-prefix 保持一致（OAuth2 标准 Bearer 即取自该配置）
+        String tokenPrefix = cn.dev33.satoken.SaManager.getConfig().getTokenPrefix();
+        body.put("token_type", tokenPrefix == null || tokenPrefix.trim().isEmpty()
+                ? "Bearer" : tokenPrefix.trim());
         body.put("expires_in", expiresIn);
         body.put("scope", entry.getScope() == null ? "" : entry.getScope());
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
@@ -201,16 +202,11 @@ public class OAuthServerController {
 
     /** GET /oauth/userinfo：Bearer token 换用户信息。 */
     @GetMapping(value = "/userinfo", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Map<String, Object>> userinfo(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestHeader(value = "X-SQLBOT-TOKEN", required = false) String askToken) {
+    public ResponseEntity<Map<String, Object>> userinfo() {
         if (!properties.isEnabled()) {
             return oauthError("service_unavailable", "OAuth 授权服务未启用", HttpStatus.SERVICE_UNAVAILABLE);
         }
-        String token = stripBearer(authorization);
-        if (token == null || token.isEmpty()) {
-            token = stripBearer(askToken);
-        }
+        String token = stripBearer(StpUtil.getTokenValue());
         long uid;
         try {
             Object loginId = (token == null || token.isEmpty()) ? null : StpUtil.getLoginIdByToken(token);
@@ -277,13 +273,16 @@ public class OAuthServerController {
         return value == null ? "" : String.valueOf(value);
     }
 
+    /** 剥离 sa-token.token-prefix 前缀（缺省 Bearer），与框架 sa-token-login provider 口径一致。 */
     static String stripBearer(String value) {
         if (value == null) {
             return null;
         }
         String trimmed = value.trim();
-        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return trimmed.substring(7).trim();
+        String configured = cn.dev33.satoken.SaManager.getConfig().getTokenPrefix();
+        String prefix = configured == null || configured.trim().isEmpty() ? "Bearer" : configured.trim();
+        if (trimmed.regionMatches(true, 0, prefix + " ", 0, prefix.length() + 1)) {
+            return trimmed.substring(prefix.length() + 1).trim();
         }
         return trimmed;
     }
