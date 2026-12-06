@@ -200,16 +200,16 @@ const init = (cb?: () => void) => {
           }
         })
       }
-      wsCache.delete('oidc-error')
       if (!loadClient(loginCategory.value)) {
         // eslint-disable-next-line @typescript-eslint/no-unused-expressions
         cb && cb()
       }
     })
     .catch(() => {
-      if (!wsCache.get('oidc-error')) {
-        wsCache.set('oidc-error', 1)
-        window.location.reload()
+      // 登录方式接口失败时不再 reload 整页：reload 后接口仍会失败，只会造成「不断自动刷新」。
+      // 直接用空登录方式继续初始化，保证账号密码等基础登录入口可用；企业登录入口不可用时前端会有提示。
+      if (!loadClient(loginCategory.value)) {
+        cb && cb()
       }
     })
 }
