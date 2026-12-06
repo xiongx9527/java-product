@@ -253,6 +253,8 @@ askdata:
     code-ttl-seconds: ${ASKDATA_OAUTH_CODE_TTL_SECONDS:300}
     # <=0 时跟随 sa-token.timeout（缺省 8 天）。
     access-token-ttl-seconds: ${ASKDATA_OAUTH_ACCESS_TOKEN_TTL_SECONDS:0}
+    # refresh_token 有效期 = sa-token.timeout × 该倍数（缺省 4 倍 ≈ 32 天）；<=0 按 1 倍。
+    refresh-token-ttl-multiplier: ${ASKDATA_OAUTH_REFRESH_TTL_MULTIPLIER:4}
     # 授权页样式：预设 standard / compact / minimal / card，缺省 standard。
     # 细调项留空表示跟随预设；非空则覆盖（也可用 URL 参数 style/padding/bg/title-size/desc-size/show-title/show-desc 单次覆盖）。
     authorize-style: ${ASKDATA_OAUTH_AUTHORIZE_STYLE:standard}

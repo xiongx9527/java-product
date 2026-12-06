@@ -34,7 +34,12 @@ askdata 的鉴权统一基于 Sa-Token（令牌头名 X-SQLBOT-TOKEN、令牌前
 
 ### 1.4 令牌生命周期
 - 有效期由 ASKDATA_TOKEN_TIMEOUT 控制（秒，默认 691200 = 8 天，对齐 SQLBot ACCESS_TOKEN_EXPIRE_MINUTES）。
-- 过期后接口返回 401，客户端需重新 access_token 换令牌；令牌本身无刷新接口，采用「重新登录」语义。
+- OAuth 授权码流程换到的令牌响应同时含 `access_token` 与 `refresh_token`（OAuth2 标准字段）：
+  - `POST /api/v1/oauth/token` 用 `grant_type=authorization_code` 换取，响应 `{access_token, refresh_token, token_type, expires_in, refresh_token_expires_in, scope}`；
+  - `refresh_token` 有效期 = `sa-token.timeout × ASKDATA_OAUTH_REFRESH_TTL_MULTIPLIER`（默认 4 倍 ≈ 32 天）；
+  - access_token 过期前/后，用 `grant_type=refresh_token&refresh_token=<refresh_token>` 调同一端点换新令牌；**refresh_token 一次性轮换**，每次返回新 refresh_token，旧的立即作废；
+  - 客户端凭证（client_id/client_secret 或 Basic Authorization）在两种 grant_type 下都必填。
+- 非 OAuth 方式（账号口令 / SSO / 企业 IM）登录拿到的 Sa-Token 无 refresh_token，过期后需重新登录。
 
 ### 1.5 两套接入的令牌互通
 - 兼容 REST 层与原生 MCP 共用同一套 Sa-Token 会话，因此用 /api/v1/mcp/access_token 换到的令牌，可直接作为 X-SQLBOT-TOKEN: Bearer <token> 用于原生 /mcp 调用；反之亦然（任何 Sa-Token 登录得到的令牌都通用）。

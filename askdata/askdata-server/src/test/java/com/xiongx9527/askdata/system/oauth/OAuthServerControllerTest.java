@@ -30,6 +30,7 @@ class OAuthServerControllerTest {
 
     private OAuthClientProperties properties;
     private OAuthAuthorizationCodeStore codeStore;
+    private OAuthRefreshTokenStore refreshTokenStore;
     private OAuthServerController controller;
     private UserRepository userRepository;
     private AssistantRepository assistantRepository;
@@ -43,8 +44,10 @@ class OAuthServerControllerTest {
         properties = new OAuthClientProperties();
         properties.setEnabled(true);
         properties.setCodeTtlSeconds(300);
-        CacheManager cacheManager = new ConcurrentMapCacheManager(OAuthAuthorizationCodeStore.CACHE_NAME);
+        CacheManager cacheManager = new ConcurrentMapCacheManager(
+                OAuthAuthorizationCodeStore.CACHE_NAME, OAuthRefreshTokenStore.CACHE_NAME);
         codeStore = new OAuthAuthorizationCodeStore(cacheManager);
+        refreshTokenStore = new OAuthRefreshTokenStore(cacheManager);
         userRepository = mock(UserRepository.class);
         assistantRepository = mock(AssistantRepository.class);
         Map<String, Object> app = new java.util.HashMap<>();
@@ -54,8 +57,8 @@ class OAuthServerControllerTest {
         when(assistantRepository.findByAppId(CLIENT_ID)).thenReturn(Optional.of(app));
         MessageResolver messageResolver = mock(MessageResolver.class);
         when(messageResolver.get(anyString())).thenAnswer(inv -> inv.getArgument(0));
-        controller = new OAuthServerController(properties, codeStore, assistantRepository, userRepository,
-                messageResolver);
+        controller = new OAuthServerController(properties, codeStore, refreshTokenStore, assistantRepository,
+                userRepository, messageResolver);
 
         MockHttpServletRequest req = new MockHttpServletRequest();
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(req));
@@ -99,7 +102,7 @@ class OAuthServerControllerTest {
         properties.setEnabled(false);
         assertEquals(503, controller.authorize(CLIENT_ID, REDIRECT, "code", "", "").getStatusCodeValue());
         assertEquals(503, controller.confirm(CLIENT_ID, REDIRECT, "", "").getStatusCodeValue());
-        assertEquals(503, controller.token("authorization_code", "code", REDIRECT, CLIENT_ID, SECRET, null).getStatusCodeValue());
+        assertEquals(503, controller.token("authorization_code", "code", REDIRECT, null, CLIENT_ID, SECRET, null).getStatusCodeValue());
         assertEquals(503, controller.userinfo().getStatusCodeValue());
     }
 
@@ -119,20 +122,56 @@ class OAuthServerControllerTest {
 
         // 错误 secret → 401，且 code 不被消耗
         ResponseEntity<Map<String, Object>> bad = controller.token(
-                "authorization_code", code, REDIRECT, CLIENT_ID, "wrong-secret", null);
+                "authorization_code", code, REDIRECT, null, CLIENT_ID, "wrong-secret", null);
         assertEquals(401, bad.getStatusCodeValue());
         assertEquals("invalid_client", bad.getBody().get("error"));
 
         // 正确 secret → 换到 token（access_token 即 Sa-Token）
         ResponseEntity<Map<String, Object>> ok = controller.token(
-                "authorization_code", code, REDIRECT, CLIENT_ID, SECRET, null);
+                "authorization_code", code, REDIRECT, null, CLIENT_ID, SECRET, null);
         assertEquals(200, ok.getStatusCodeValue());
         assertEquals("sa-token-value", ok.getBody().get("access_token"));
         assertEquals("Bearer", ok.getBody().get("token_type"));
 
         // 同一 code 第二次兑换 → 400（一次性）
         ResponseEntity<Map<String, Object>> replay = controller.token(
-                "authorization_code", code, REDIRECT, CLIENT_ID, SECRET, null);
+                "authorization_code", code, REDIRECT, null, CLIENT_ID, SECRET, null);
+        assertEquals(400, replay.getStatusCodeValue());
+        assertEquals("invalid_grant", replay.getBody().get("error"));
+    }
+
+    @Test
+    void authorizationCodeExchangeReturnsRefreshToken() {
+        String code = codeStore.issue("sa-token-value", 1L, CLIENT_ID, REDIRECT, "read", 300);
+        ResponseEntity<Map<String, Object>> resp = controller.token(
+                "authorization_code", code, REDIRECT, null, CLIENT_ID, SECRET, null);
+        assertEquals(200, resp.getStatusCodeValue());
+        String refreshToken = (String) resp.getBody().get("refresh_token");
+        assertNotNull(refreshToken);
+        assertFalse(refreshToken.isEmpty());
+        assertNotNull(resp.getBody().get("refresh_token_expires_in"));
+    }
+
+    @Test
+    void refreshTokenRotatesAndOldOneBecomesInvalid() {
+        // 先换到 refresh_token
+        String code = codeStore.issue("sa-token-value", 1L, CLIENT_ID, REDIRECT, "read", 300);
+        ResponseEntity<Map<String, Object>> first = controller.token(
+                "authorization_code", code, REDIRECT, null, CLIENT_ID, SECRET, null);
+        String oldRefresh = (String) first.getBody().get("refresh_token");
+
+        // 用 refresh_token 换新 token（sa-token mock 上下文可 login）
+        ResponseEntity<Map<String, Object>> refreshed = controller.token(
+                "refresh_token", null, null, oldRefresh, CLIENT_ID, SECRET, null);
+        assertEquals(200, refreshed.getStatusCodeValue());
+        assertNotNull(refreshed.getBody().get("access_token"));
+        String newRefresh = (String) refreshed.getBody().get("refresh_token");
+        assertNotNull(newRefresh);
+        assertNotEquals(oldRefresh, newRefresh);
+
+        // 旧 refresh_token 已轮换作废 → 400
+        ResponseEntity<Map<String, Object>> replay = controller.token(
+                "refresh_token", null, null, oldRefresh, CLIENT_ID, SECRET, null);
         assertEquals(400, replay.getStatusCodeValue());
         assertEquals("invalid_grant", replay.getBody().get("error"));
     }
@@ -140,9 +179,9 @@ class OAuthServerControllerTest {
     @Test
     void tokenRejectsWrongRedirectAndGrantType() {
         String code = codeStore.issue("sa-token-value", 1L, CLIENT_ID, REDIRECT, "read", 300);
-        assertEquals(400, controller.token("client_credentials", code, REDIRECT, CLIENT_ID, SECRET, null)
+        assertEquals(400, controller.token("client_credentials", code, REDIRECT, null, CLIENT_ID, SECRET, null)
                 .getStatusCodeValue());
-        assertEquals(400, controller.token("authorization_code", code, "https://evil.com/cb", CLIENT_ID, SECRET, null)
+        assertEquals(400, controller.token("authorization_code", code, "https://evil.com/cb", null, CLIENT_ID, SECRET, null)
                 .getStatusCodeValue());
     }
 
@@ -152,7 +191,7 @@ class OAuthServerControllerTest {
                 (CLIENT_ID + ":" + SECRET).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         String code = codeStore.issue("sa-token-value", 1L, CLIENT_ID, REDIRECT, "read", 300);
         ResponseEntity<Map<String, Object>> resp = controller.token(
-                "authorization_code", code, REDIRECT, null, null, basic);
+                "authorization_code", code, REDIRECT, null, null, null, basic);
         assertEquals(200, resp.getStatusCodeValue());
 
         assertArrayEquals(new String[]{CLIENT_ID, SECRET}, OAuthServerController.parseBasic(basic));

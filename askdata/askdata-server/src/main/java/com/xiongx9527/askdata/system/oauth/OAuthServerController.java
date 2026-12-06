@@ -44,17 +44,20 @@ public class OAuthServerController {
 
     private final OAuthClientProperties properties;
     private final OAuthAuthorizationCodeStore codeStore;
+    private final OAuthRefreshTokenStore refreshTokenStore;
     private final AssistantRepository assistantRepository;
     private final UserRepository userRepository;
     private final MessageResolver messageResolver;
 
     public OAuthServerController(OAuthClientProperties properties,
                                  OAuthAuthorizationCodeStore codeStore,
+                                 OAuthRefreshTokenStore refreshTokenStore,
                                  AssistantRepository assistantRepository,
                                  UserRepository userRepository,
                                  MessageResolver messageResolver) {
         this.properties = properties;
         this.codeStore = codeStore;
+        this.refreshTokenStore = refreshTokenStore;
         this.assistantRepository = assistantRepository;
         this.userRepository = userRepository;
         this.messageResolver = messageResolver;
@@ -152,20 +155,23 @@ public class OAuthServerController {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
     }
 
-    /** POST /oauth/token：授权码换 access_token（client_secret 校验 + 限流防爆破）。 */
+    /** POST /oauth/token：授权码 / refresh_token 换 access_token（client_secret 校验 + 限流防爆破）。 */
     @AkaliFallback(grade = FlowGradeEnum.FLOW_GRADE_QPS, count = 10)
     @PostMapping(value = "/token", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> token(
             @RequestParam(value = "grant_type", required = false) String grantType,
             @RequestParam(value = "code", required = false) String code,
             @RequestParam(value = "redirect_uri", required = false) String redirectUri,
+            @RequestParam(value = "refresh_token", required = false) String refreshToken,
             @RequestParam(value = "client_id", required = false) String clientId,
             @RequestParam(value = "client_secret", required = false) String clientSecret,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         if (!properties.isEnabled()) {
             return oauthError("service_unavailable", msg("oauth.service_unavailable"), HttpStatus.SERVICE_UNAVAILABLE);
         }
-        if (!"authorization_code".equals(grantType)) {
+        boolean authorizationCode = "authorization_code".equals(grantType);
+        boolean refresh = "refresh_token".equals(grantType);
+        if (!authorizationCode && !refresh) {
             return oauthError("unsupported_grant_type", msg("oauth.unsupported_grant_type"), HttpStatus.BAD_REQUEST);
         }
         String[] basic = parseBasic(authorization);
@@ -177,19 +183,56 @@ public class OAuthServerController {
         if (app == null || !secretEquals(Rows.str(app, "app_secret"), clientSecret)) {
             return oauthError("invalid_client", msg("oauth.invalid_client_credentials"), HttpStatus.UNAUTHORIZED);
         }
+        return authorizationCode
+                ? exchangeCode(code, redirectUri, clientId)
+                : exchangeRefreshToken(refreshToken, clientId);
+    }
+
+    /** 授权码兑换：签发 access_token + refresh_token。 */
+    private ResponseEntity<Map<String, Object>> exchangeCode(String code, String redirectUri, String clientId) {
         OAuthAuthorizationCodeStore.Entry entry = codeStore.consume(code, clientId, redirectUri);
         if (entry == null) {
             return oauthError("invalid_grant", msg("oauth.invalid_grant"), HttpStatus.BAD_REQUEST);
         }
         int expiresIn = properties.getAccessTokenTtlSeconds() > 0
                 ? properties.getAccessTokenTtlSeconds() : saTokenTimeout();
+        String refreshToken = refreshTokenStore.issue(entry.getUserId(), clientId, entry.getScope(),
+                refreshTokenTtlSeconds());
+        Map<String, Object> body = tokenBody(entry.getToken(), refreshToken, expiresIn, entry.getScope());
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
+    }
+
+    /** refresh_token 兑换：作废旧 refresh_token（轮换），签发新 access_token + 新 refresh_token。 */
+    private ResponseEntity<Map<String, Object>> exchangeRefreshToken(String refreshToken, String clientId) {
+        OAuthRefreshTokenStore.Entry entry = refreshTokenStore.consume(refreshToken, clientId);
+        if (entry == null) {
+            return oauthError("invalid_grant", msg("oauth.invalid_grant"), HttpStatus.BAD_REQUEST);
+        }
+        // 重新签发 Sa-Token（刷新请求本身无登录态，login 生成全新令牌）
+        StpUtil.login(entry.getUserId());
+        String accessToken = StpUtil.getTokenValue();
+        if (accessToken == null || accessToken.isEmpty()) {
+            return oauthError("server_error", msg("oauth.token_sign_failed"), HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+        int expiresIn = properties.getAccessTokenTtlSeconds() > 0
+                ? properties.getAccessTokenTtlSeconds() : saTokenTimeout();
+        String newRefreshToken = refreshTokenStore.issue(entry.getUserId(), clientId, entry.getScope(),
+                refreshTokenTtlSeconds());
+        Map<String, Object> body = tokenBody(accessToken, newRefreshToken, expiresIn, entry.getScope());
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
+    }
+
+    /** 构造 token 响应体（OAuth2 标准字段 + refresh_token）。 */
+    private Map<String, Object> tokenBody(String accessToken, String refreshToken, int expiresIn, String scope) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("access_token", entry.getToken());
+        body.put("access_token", accessToken);
+        body.put("refresh_token", refreshToken);
         // token_type 与 sa-token.token-prefix 保持一致
         body.put("token_type", resolveTokenPrefix());
         body.put("expires_in", expiresIn);
-        body.put("scope", entry.getScope() == null ? "" : entry.getScope());
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
+        body.put("refresh_token_expires_in", refreshTokenTtlSeconds());
+        body.put("scope", scope == null ? "" : scope);
+        return body;
     }
 
     /**
@@ -197,7 +240,7 @@ public class OAuthServerController {
      * QPS 超限时返回 429 + Retry-After，防 client_secret 爆破。
      */
     public ResponseEntity<Map<String, Object>> tokenFallback(
-            String grantType, String code, String redirectUri, String clientId,
+            String grantType, String code, String redirectUri, String refreshToken, String clientId,
             String clientSecret, String authorization, AkaliFallbackContext context) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", "slow_down");
@@ -274,6 +317,14 @@ public class OAuthServerController {
         } catch (Throwable ignored) {
             return 691200;
         }
+    }
+
+    /** refresh_token 有效期（秒）：sa-token.timeout × 配置倍数（缺省 4 倍），防止溢出。 */
+    private int refreshTokenTtlSeconds() {
+        int multiplier = properties.getRefreshTokenTtlMultiplier();
+        if (multiplier <= 0) multiplier = 1;
+        long ttl = (long) saTokenTimeout() * multiplier;
+        return ttl > 0 && ttl <= Integer.MAX_VALUE ? (int) ttl : Integer.MAX_VALUE;
     }
 
     private static String str(Object value) {

@@ -26,6 +26,9 @@ public class OAuthClientProperties {
     /** access_token 有效期（秒）。<=0 时跟随 sa-token.timeout（缺省 8 天）。 */
     private int accessTokenTtlSeconds = 0;
 
+    /** refresh_token 有效期倍数：相对 sa-token.timeout，缺省 4 倍（32 天）。<=0 时按 1 倍。 */
+    private int refreshTokenTtlMultiplier = 4;
+
     /** 授权页预设样式：standard / compact / minimal / card，缺省 standard。 */
     private String authorizeStyle = "standard";
 
@@ -47,6 +50,8 @@ public class OAuthClientProperties {
     public void setCodeTtlSeconds(int codeTtlSeconds) { this.codeTtlSeconds = codeTtlSeconds; }
     public int getAccessTokenTtlSeconds() { return accessTokenTtlSeconds; }
     public void setAccessTokenTtlSeconds(int accessTokenTtlSeconds) { this.accessTokenTtlSeconds = accessTokenTtlSeconds; }
+    public int getRefreshTokenTtlMultiplier() { return refreshTokenTtlMultiplier; }
+    public void setRefreshTokenTtlMultiplier(int refreshTokenTtlMultiplier) { this.refreshTokenTtlMultiplier = refreshTokenTtlMultiplier; }
     public String getAuthorizeStyle() { return authorizeStyle; }
     public void setAuthorizeStyle(String authorizeStyle) { this.authorizeStyle = authorizeStyle; }
     public String getAuthorizeShowTitle() { return authorizeShowTitle; }

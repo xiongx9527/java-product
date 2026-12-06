@@ -51,6 +51,7 @@ AskData 是基于大语言模型的自然语言问数系统，采用前后端一
   - `redirect_uri` 支持在应用配置的 `oauth_redirect_uri` 中用 `;` 或换行登记多个，逐字精确匹配（防开放重定向）
   - 授权页提供 `standard` / `compact` / `minimal` / `card` 四种样式预设，支持 URL 参数与全局配置细调
   - 登录成功后显示 loading 遮罩，避免慢网络下误以为无响应
+  - 支持 OAuth2 `refresh_token`：授权码兑换时同时签发，过期后用 `grant_type=refresh_token` 无感刷新（一次性轮换）
 - **MCP（Model Context Protocol）**：
   - 原生 MCP：http-sse，端点 `/mcp`，工具由 `AskdataMcpTools` 暴露
   - SQLBot 兼容 REST 层：`/api/v1/mcp/*`，镜像 SQLBot 工具名与响应字段
