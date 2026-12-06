@@ -23,7 +23,8 @@ import java.util.Set;
  * <p><b>语义</b>：</p>
  * <ul>
  *   <li>允许来源 = 配置项 {@code askdata.cors.origins}（等价 SQLBot 的
- *       {@code BACKEND_CORS_ORIGINS}，逗号分隔）∪ 运行时动态加入的助手域名；</li>
+ *       {@code BACKEND_CORS_ORIGINS}，逗号分隔）∪ 助手域名（启动加载）；</li>
+ *   <li><b>未配置 origins 时 '*' 始终兜底</b>，助手 domain 只是补充，不会把 '*' 挤掉导致服务自身域名被 403；</li>
  *   <li>{@code allowCredentials=true}，方法与请求头全放开（{@code *}）；</li>
  *   <li>助手应用的 {@code domain} 字段在运行时动态加入允许来源
  *       （对齐 SQLBot {@code init_dynamic_cors}：{@code domain} 可为逗号/分号分隔的多个域名）；</li>
@@ -62,6 +63,14 @@ public class CorsConfig implements WebMvcConfigurer {
         loadAssistantDomains();
     }
 
+    /**
+     * Spring MVC CORS 注册。{@code allOrigins()} 在未配置 origins 时始终带 {@code '*'} 兜底，
+     * 助手 domain 作为补充不会把兜底挤掉——服务自身访问域名不再因助手配置而被 403。
+     *
+     * <p>注意：{@code addCorsMappings} 在启动时求值；助手新增 domain 由
+     * {@link #addDynamicOrigins(List)} 记入，下次重启后纳入。服务自身域名用
+     * {@code askdata.cors.origins}（{@code ASKDATA_CORS_ORIGINS}）显式配置，无需重启。</p>
+     */
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
@@ -84,8 +93,10 @@ public class CorsConfig implements WebMvcConfigurer {
         synchronized (dynamicOrigins) {
             origins.addAll(dynamicOrigins);
         }
-        if (origins.isEmpty()) {
-            // 未配置时放开全部（开发态便利；生产应显式配置）
+        // 未显式配置 origins 时，'*' 必须始终兜底，不能被助手动态 domain 挤掉。
+        // 否则一旦有助手配了 domain，列表变非空就退化成精确白名单，服务自身访问域名（如公网反代域名）
+        // 不在其中会被 403，静态资源带 Origin 请求首当其冲。配置了 origins 时则维持精确白名单语义。
+        if (configuredOrigins.isEmpty() && !origins.contains("*")) {
             origins.add("*");
         }
         return origins;

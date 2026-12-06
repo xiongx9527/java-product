@@ -55,9 +55,21 @@ class CorsConfigTest {
     }
 
     @Test
-    void dynamicOriginsAreDeduplicated() {
+    void dynamicOriginsAreDeduplicatedAndWildcardStillPresent() {
         CorsConfig config = new CorsConfig("", null);
         config.addDynamicOrigins(Arrays.asList("https://a.com", "https://a.com/"));
-        assertEquals(1, config.allOrigins().size());
+        // 动态域名去重（只保留一个 https://a.com），且未配置 origins 时 '*' 始终兜底不被挤掉
+        List<String> origins = config.allOrigins();
+        assertEquals(2, origins.size(), origins.toString());
+        assertTrue(origins.contains("*"), origins.toString());
+        assertEquals(1, origins.stream().filter("https://a.com"::equals).count());
+    }
+
+    @Test
+    void wildcardNeverCrowdedOutByDynamicOrigins() {
+        // 回归：助手 domain 加入后不能把 '*' 挤掉，否则服务自身访问域名被 403
+        CorsConfig config = new CorsConfig("", null);
+        config.addDynamicOrigins(Arrays.asList("http://127.0.0.1:8082", "http://www.baidu.com"));
+        assertTrue(config.allOrigins().contains("*"), config.allOrigins().toString());
     }
 }
