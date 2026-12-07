@@ -266,9 +266,29 @@ public class TableEmbeddingService {
      * 表排在前面，提升「同义表述」下的选表命中率。
      */
     public List<Long> rankTables(long dsId, String question, String matchText, int limit) {
+        return rankTables(dsId, question, matchText, limit, 0.7D, 0D);
+    }
+
+    /**
+     * 可配置表级召回（仿 Dify 权重设置）：在 {@link #rankTables(long, String, String, int)} 基础上
+     * 增加「语义权重」与「向量相似度阈值」。
+     *
+     * <p>仿 Dify 混合检索：{@code score = 语义权重×向量分 + (1-语义权重)×词法分}，
+     * 语义权重=1 退化为纯向量检索，=0 退化为纯关键词检索（与 Dify 的两个联动滑块一致），
+     * 默认 0.7（对齐 Dify 缺省语义 0.7 / 关键词 0.3）。</p>
+     *
+     * @param semanticWeight      语义（向量）权重 [0,1]；关键词权重 = 1 - 该值
+     * @param similarityThreshold 向量相似度下限；低于阈值的表不计入向量分（视为不可用）
+     */
+    public List<Long> rankTables(long dsId, String question, String matchText, int limit,
+                                 double semanticWeight, double similarityThreshold) {
         List<Map<String, Object>> tables = tableRepository.listByDsIdChecked(dsId);
         if (tables.isEmpty()) {
             return Collections.emptyList();
+        }
+        // Dify：语义权重=0 → 纯全文检索；=1 → 纯语义检索
+        if (semanticWeight <= 0D) {
+            return rankByLexicalOnly(tables, question, matchText, limit);
         }
         EmbeddingConfig cfg = loadConfig();
         if (!cfg.isEnabled() || !cfg.isTableEnabled()) {
@@ -311,7 +331,12 @@ public class TableEmbeddingService {
             ids.add(tableId);
             Double scored = vectorScores.get(tableId);
             double vector = scored != null ? scored : -1D;
-            double score = hybrid(Math.max(mention[i], keyword[i]), vector, cfg.getTableAlpha());
+            // 相似度阈值：低于阈值的向量分视为不可用，权重全部转移给词法分量
+            if (vector >= 0D && vector < similarityThreshold) {
+                vector = -1D;
+            }
+            // Dify 权重融合：语义权重×向量分 + 关键词权重×词法分（关键词权重=1-语义权重）
+            double score = hybrid(Math.max(mention[i], keyword[i]), vector, semanticWeight);
             // A1 显式提及：引号包裹的表名/注释优先进入候选（对齐 SQLBot _select_tables）
             if (!quoted.isEmpty() && explicitMention(tables.get(i), quoted)) {
                 score += EXPLICIT_MENTION_BONUS;
@@ -327,6 +352,34 @@ public class TableEmbeddingService {
         List<Long> result = new ArrayList<>();
         for (int i = 0; i < order.size() && i < limit; i++) {
             result.add(ids.get(order.get(i)));
+        }
+        return result;
+    }
+
+    /** 经济型（纯词法）表排序：只用边界感知提及分 + SQLBot 关键词分，不读向量。 */
+    private List<Long> rankByLexicalOnly(List<Map<String, Object>> tables, String question,
+                                         String matchText, int limit) {
+        String q = (matchText == null || matchText.trim().isEmpty())
+                ? (question == null ? "" : question) : matchText;
+        double[] mention = mentionScores(tables, q);
+        double[] keyword = keywordScores(tables, q);
+        Set<String> quoted = quotedTokens(q);
+        List<Integer> order = new ArrayList<Integer>();
+        for (int i = 0; i < tables.size(); i++) {
+            order.add(i);
+        }
+        final double[] lexical = new double[tables.size()];
+        for (int i = 0; i < tables.size(); i++) {
+            double score = Math.max(mention[i], keyword[i]);
+            if (!quoted.isEmpty() && explicitMention(tables.get(i), quoted)) {
+                score += EXPLICIT_MENTION_BONUS;
+            }
+            lexical[i] = score;
+        }
+        order.sort((a, b) -> Double.compare(lexical[b], lexical[a]));
+        List<Long> result = new ArrayList<Long>();
+        for (int i = 0; i < order.size() && i < limit; i++) {
+            result.add(Rows.lng(tables.get(order.get(i)), "id", 0L));
         }
         return result;
     }

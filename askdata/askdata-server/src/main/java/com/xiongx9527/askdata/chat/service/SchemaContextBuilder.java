@@ -148,6 +148,17 @@ public class SchemaContextBuilder {
         this.currentUserService = currentUserService;
     }
 
+    /**
+     * 质量型召回的表级重排端口（仿 Dify HIGH_QUALITY：向量+词法粗召回 → rerank 精排）。
+     * setter 注入（required=false）：单测未注入时退化为不重排；参数页开关默认经济型也不调用。
+     */
+    private AskDataLlmPort askDataLlmPort;
+
+    @Autowired(required = false)
+    public void setAskDataLlmPort(AskDataLlmPort askDataLlmPort) {
+        this.askDataLlmPort = askDataLlmPort;
+    }
+
     /** A7：当前用户在该表上无权限（enable=false）的列名集合；管理员/未注入时为空白。 */
     private Set<String> hiddenColumnsFor(long dsId, String tableName) {
         if (permissionQuery == null || currentUserService == null) {
@@ -1096,18 +1107,75 @@ public class SchemaContextBuilder {
         user.append("系统会在执行前把占位符表名替换为对应定义子查询；请像使用普通表一样引用占位符表名（可 JOIN/子查询/WITH）。\n");
     }
 
-    /** TOP-N 表 id：有问题时走表级向量召回排序（已按 MAX_TABLES 截断），否则保持既有次序。 */
+    /**
+     * TOP-N 表 id：按「召回模式」决定链路（仿 Dify）：
+     * <ul>
+     *   <li>经济型（默认）：只走词法/向量召回，取 topN，不重排；</li>
+     *   <li>质量型：向量+词法粗召回 topK → rerank 精排 → 取 topN。</li>
+     * </ul>
+     * 模式/topK/topN 来自 sys_arg 的 {@code chat.table_recall_*} 参数；任何异常都退化为既有次序，
+     * 不影响问数主链路。
+     */
     private List<Long> topTableIds(long dsId, String question, String matchText, List<Long> orderedIds) {
         if ((question == null || question.trim().isEmpty())
                 && (matchText == null || matchText.trim().isEmpty())) {
             return orderedIds;
         }
         try {
-            List<Long> ranked = tableEmbeddingService.rankTables(dsId, question, matchText, loadConfig().getTableCount());
-            return ranked.isEmpty() ? orderedIds : ranked;
+            String mode = chatArg("chat.table_recall_mode", "economical");
+            int configuredTopN = chatInt("chat.table_recall_top_n", loadConfig().getTableCount());
+            int topN = configuredTopN > 0 ? configuredTopN : loadConfig().getTableCount();
+            // Dify 权重设置：语义权重 + 关键词权重 = 1（关键词权重 = 1 - 语义权重）。
+            // 语义权重=1 纯向量、=0 纯全文；缺省 0.7 对齐 Dify。兼容旧开关：显式关过语义向量 → 0。
+            double semanticWeight = chatDouble("chat.table_recall_semantic_weight", 0.7D);
+            Boolean oldSemantic = chatBoolOrNull("chat.table_recall_semantic");
+            if (oldSemantic != null && !oldSemantic
+                    && chatArg("chat.table_recall_semantic_weight", null) == null) {
+                semanticWeight = 0D;
+            }
+            double similarity = chatDouble("chat.table_recall_similarity", 0.5D);
+            boolean highQuality = "high_quality".equalsIgnoreCase(mode)
+                    || "quality".equalsIgnoreCase(mode);
+            if (!highQuality || askDataLlmPort == null) {
+                List<Long> ranked = tableEmbeddingService.rankTables(dsId, question, matchText, topN,
+                        semanticWeight, similarity);
+                return ranked.isEmpty() ? orderedIds : ranked;
+            }
+            // 质量型：粗召回 topK（> topN 留出重排空间）→ rerank 精排 → topN
+            int topK = chatInt("chat.table_recall_top_k", Math.max(topN * 2, 10));
+            if (topK < topN) {
+                topK = topN;
+            }
+            List<Long> candidates = tableEmbeddingService.rankTables(dsId, question, matchText, topK,
+                    semanticWeight, similarity);
+            if (candidates.size() <= 1) {
+                return candidates.isEmpty() ? orderedIds : candidates;
+            }
+            List<String> docs = new ArrayList<String>();
+            for (Long id : candidates) {
+                docs.add(tableEmbeddingService.tableDoc(id));
+            }
+            long oid = currentUserService == null ? 0L : currentUserService.oidOf(currentUserService.currentUser());
+            List<Double> scores = askDataLlmPort.rerankScores(oid, question, docs);
+            if (scores == null || scores.size() != candidates.size()) {
+                // rerank 不可用/分数不对齐：退回粗召回（不丢候选）
+                log.info("表级重排不可用（退化为粗召回前 {} 张）: ds={}", topN, dsId);
+                return candidates.size() > topN ? new ArrayList<Long>(candidates.subList(0, topN)) : candidates;
+            }
+            final List<Double> finalScores = scores;
+            List<Integer> order = new ArrayList<Integer>();
+            for (int i = 0; i < candidates.size(); i++) {
+                order.add(i);
+            }
+            order.sort((a, b) -> Double.compare(finalScores.get(b), finalScores.get(a)));
+            List<Long> result = new ArrayList<Long>();
+            for (int i = 0; i < order.size() && i < topN; i++) {
+                result.add(candidates.get(order.get(i)));
+            }
+            return result;
         } catch (Exception e) {
-            // 召回异常（含向量读取失败）不影响 schema 提示词主链路，退化为既有次序
-            log.info("表级召回失败（退化为既有表次序）: {}", e.getMessage());
+            // 召回异常（含向量读取失败、rerank 失败）不影响 schema 提示词主链路，退化为既有次序
+            log.info("表级召回/重排失败（退化为既有表次序）: {}", e.getMessage());
             return orderedIds;
         }
     }
@@ -1525,6 +1593,44 @@ public class SchemaContextBuilder {
             return value == null || value.trim().isEmpty() ? def : value.trim();
         } catch (Exception e) {
             log.info("读取 sys_arg {} 失败（用默认值 {}）: {}", pkey, def, e.getMessage());
+            return def;
+        }
+    }
+
+    /** chat.* 布尔参数（sys_arg），解析失败/未配置时返回默认值。 */
+    private boolean chatBool(String pkey, boolean def) {
+        Boolean v = chatBoolOrNull(pkey);
+        return v == null ? def : v;
+    }
+
+    /** chat.* 布尔参数（sys_arg），未配置返回 null（用于区分「未设」与「false」）。 */
+    private Boolean chatBoolOrNull(String pkey) {
+        String v = chatArg(pkey, null);
+        return v == null ? null : Boolean.valueOf(v);
+    }
+
+    /** chat.* 整数参数（sys_arg），解析失败/未配置时返回默认值。 */
+    private int chatInt(String pkey, int def) {
+        String v = chatArg(pkey, null);
+        if (v == null) {
+            return def;
+        }
+        try {
+            return Integer.parseInt(v);
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    /** chat.* 浮点参数（sys_arg），解析失败/未配置时返回默认值。 */
+    private double chatDouble(String pkey, double def) {
+        String v = chatArg(pkey, null);
+        if (v == null) {
+            return def;
+        }
+        try {
+            return Double.parseDouble(v);
+        } catch (NumberFormatException e) {
             return def;
         }
     }

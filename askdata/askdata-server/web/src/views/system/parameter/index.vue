@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { onMounted, provide, reactive, unref } from 'vue'
+import { computed, onMounted, provide, reactive, unref, watch } from 'vue'
 import icon_info_outlined_1 from '@/assets/svg/icon_info_outlined_1.svg'
 import { useI18n } from 'vue-i18n'
 import PlatformParam from './xpack/PlatformParam.vue'
@@ -15,9 +15,40 @@ const state = reactive({
     'chat.limit_rows': false,
     'chat.show_sql': false,
     'chat.show_log': false,
+    'chat.table_recall_mode': 'economical',
+    'chat.table_recall_retrieval_mode': 'hybrid',
+    'chat.table_recall_semantic_weight': 0.7,
+    'chat.table_recall_top_k': 20,
+    'chat.table_recall_top_n': 10,
+    'chat.table_recall_similarity': 0.5,
   }),
 })
 provide('parameterForm', state.parameterForm)
+// Dify 权重：语义权重 + 关键词权重 = 1，UI 两侧同时显示
+const semanticWeight = computed(() => {
+  const v = Number(state.parameterForm['chat.table_recall_semantic_weight'])
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.7
+})
+const keywordWeight = computed(() => Number((1 - semanticWeight.value).toFixed(2)))
+// Dify：检索方式是权重的预设——语义=1、全文=0、混合=滑块值；双向联动
+let syncing = false
+watch(
+  () => state.parameterForm['chat.table_recall_retrieval_mode'],
+  (mode) => {
+    if (syncing) return
+    syncing = true
+    if (mode === 'semantic') state.parameterForm['chat.table_recall_semantic_weight'] = 1
+    else if (mode === 'full_text') state.parameterForm['chat.table_recall_semantic_weight'] = 0
+    syncing = false
+  }
+)
+watch(semanticWeight, (w) => {
+  if (syncing) return
+  syncing = true
+  state.parameterForm['chat.table_recall_retrieval_mode'] =
+    w >= 1 ? 'semantic' : w <= 0 ? 'full_text' : 'hybrid'
+  syncing = false
+})
 const loadData = () => {
   request.get('/system/parameter').then((res: any) => {
     if (res) {
@@ -31,6 +62,14 @@ const loadData = () => {
             if (item.pval && item.pval.trim().length > 0) {
               state.parameterForm[item.pkey] = item.pval
             }
+          } else if (
+            item.pkey === 'chat.table_recall_top_k' ||
+            item.pkey === 'chat.table_recall_top_n' ||
+            item.pkey === 'chat.table_recall_semantic_weight' ||
+            item.pkey === 'chat.table_recall_similarity'
+          ) {
+            const num = Number(item.pval)
+            state.parameterForm[item.pkey] = Number.isFinite(num) ? num : item.pval
           } else {
             state.parameterForm[item.pkey] = formatArg(item.pval)
           }
@@ -199,6 +238,153 @@ onMounted(() => {
         </div>
       </div>
 
+      <!-- 表召回策略（仿 Dify 经济型 / 质量型） -->
+      <div class="card">
+        <div class="card-title">
+          {{ t('parameter.table_recall_title') }}
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr">
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.table_recall_mode') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.table_recall_mode_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-select v-model="state.parameterForm['chat.table_recall_mode']">
+                <el-option value="economical" :label="t('parameter.recall_economical')" />
+                <el-option value="high_quality" :label="t('parameter.recall_high_quality')" />
+              </el-select>
+            </div>
+          </div>
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.table_recall_retrieval_mode') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.table_recall_retrieval_mode_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-select v-model="state.parameterForm['chat.table_recall_retrieval_mode']">
+                <el-option value="semantic" :label="t('parameter.retrieval_semantic')" />
+                <el-option value="full_text" :label="t('parameter.retrieval_full_text')" />
+                <el-option value="hybrid" :label="t('parameter.retrieval_hybrid')" />
+              </el-select>
+            </div>
+          </div>
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.table_recall_semantic_weight') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.table_recall_semantic_weight_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-slider
+                v-model="state.parameterForm['chat.table_recall_semantic_weight']"
+                :min="0"
+                :max="1"
+                :step="0.05"
+              />
+              <div class="weight-values">
+                <span class="weight-item">
+                  {{ t('parameter.weight_semantic') }}
+                  <b>{{ Math.round(semanticWeight * 100) }}%</b>
+                </span>
+                <span class="weight-item">
+                  {{ t('parameter.weight_keyword') }}
+                  <b>{{ Math.round(keywordWeight * 100) }}%</b>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.table_recall_top_k') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.table_recall_top_k_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-input-number
+                v-model.number="state.parameterForm['chat.table_recall_top_k']"
+                min="1"
+                step="1"
+              />
+            </div>
+          </div>
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.table_recall_top_n') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.table_recall_top_n_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-input-number
+                v-model.number="state.parameterForm['chat.table_recall_top_n']"
+                min="1"
+                step="1"
+              />
+            </div>
+          </div>
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.table_recall_similarity') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.table_recall_similarity_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-input-number
+                v-model.number="state.parameterForm['chat.table_recall_similarity']"
+                min="0"
+                max="1"
+                :step="0.05"
+                :precision="2"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
       <platform-param />
     </div>
     <div class="save" style="margin-top: 16px">
@@ -270,6 +456,19 @@ onMounted(() => {
         .value {
           margin-top: 8px;
           line-height: 20px;
+
+          .weight-values {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 6px;
+            font-size: 12px;
+            color: var(--ed-text-color-regular);
+
+            .weight-item b {
+              color: var(--ed-color-primary);
+              margin-left: 4px;
+            }
+          }
         }
       }
     }
