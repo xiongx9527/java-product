@@ -118,7 +118,10 @@
     "table_recall_retrieval_mode_hint": "Semantic=vector only, Full text=keyword only, Hybrid=weighted. Selection sets the semantic/keyword weights below (Dify-style)",
     "retrieval_semantic": "Semantic",
     "retrieval_full_text": "Full text",
-    "retrieval_hybrid": "Hybrid"
+    "retrieval_hybrid": "Hybrid",
+    "economical_hint": "Economical index: full-text only (no semantic/weight/rerank); tables are taken by Recall Count.",
+    "recall_count": "Recall Count",
+    "recall_count_hint": "In economical mode this is the final number of tables taken"
   },
   "prompt": {
     "default_password": "Default password:{msg}",

@@ -118,7 +118,10 @@
     "table_recall_retrieval_mode_hint": "시맨틱=벡터만, 전문=키워드만, 하이브리드=가중치. 선택하면 아래 시맨틱/키워드 가중치가 자동 설정됨 (Dify 스타일)",
     "retrieval_semantic": "시맨틱 검색",
     "retrieval_full_text": "전문 검색",
-    "retrieval_hybrid": "하이브리드 검색"
+    "retrieval_hybrid": "하이브리드 검색",
+    "economical_hint": "경제형 인덱스: 전문 검색만 (시맨틱/가중치/리랭킹 없음),召回 수로 테이블을 가져옵니다.",
+    "recall_count": "召回 수",
+    "recall_count_hint": "경제형에서는 최종 테이블 수로 사용됩니다"
   },
   "prompt": {
     "default_password:": "기본 비밀번호:{msg}",

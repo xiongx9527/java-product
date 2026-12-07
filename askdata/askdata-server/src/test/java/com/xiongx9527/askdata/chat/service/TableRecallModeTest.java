@@ -83,7 +83,7 @@ class TableRecallModeTest {
         verify(askDataLlmPort, never()).rerankScores(anyLong(), anyString(), org.mockito.ArgumentMatchers.anyList());
         // 默认 topN = 10（loadConfig().getTableCount()）
         verify(tableEmbeddingService).rankTables(eq(42L), eq("各年级班级数"), eq("各年级班级数"),
-                eq(10), eq(0.7D), eq(0.5D));
+                eq(10), eq(0D), eq(0D));
     }
 
     @Test
@@ -134,11 +134,12 @@ class TableRecallModeTest {
         invoke(42L, "各年级班级数", ordered);
 
         verify(tableEmbeddingService).rankTables(eq(42L), anyString(), anyString(), eq(10),
-                eq(0D), eq(0.5D));
+                eq(0D), eq(0D));
     }
 
     @Test
     void similarityThresholdPassedToRankTables() throws Exception {
+        arg("chat.table_recall_mode", "high_quality");
         arg("chat.table_recall_similarity", "0.7");
         List<Long> ordered = Arrays.asList(1L, 2L);
         when(tableEmbeddingService.rankTables(anyLong(), anyString(), anyString(), anyInt(),
@@ -147,12 +148,13 @@ class TableRecallModeTest {
 
         invoke(42L, "各年级班级数", ordered);
 
-        verify(tableEmbeddingService).rankTables(eq(42L), anyString(), anyString(), eq(10),
+        verify(tableEmbeddingService).rankTables(eq(42L), anyString(), anyString(), eq(20),
                 eq(0.7D), eq(0.7D));
     }
 
     @Test
     void semanticWeightOnePassedThrough() throws Exception {
+        arg("chat.table_recall_mode", "high_quality");
         arg("chat.table_recall_semantic_weight", "1");
         List<Long> ordered = Arrays.asList(1L, 2L);
         when(tableEmbeddingService.rankTables(anyLong(), anyString(), anyString(), anyInt(),
@@ -161,12 +163,13 @@ class TableRecallModeTest {
 
         invoke(42L, "各年级班级数", ordered);
 
-        verify(tableEmbeddingService).rankTables(eq(42L), anyString(), anyString(), eq(10),
+        verify(tableEmbeddingService).rankTables(eq(42L), anyString(), anyString(), eq(20),
                 eq(1D), eq(0.5D));
     }
 
     @Test
     void semanticWeightZeroPassedThrough() throws Exception {
+        arg("chat.table_recall_mode", "high_quality");
         arg("chat.table_recall_semantic_weight", "0");
         List<Long> ordered = Arrays.asList(1L, 2L);
         when(tableEmbeddingService.rankTables(anyLong(), anyString(), anyString(), anyInt(),
@@ -175,7 +178,7 @@ class TableRecallModeTest {
 
         invoke(42L, "各年级班级数", ordered);
 
-        verify(tableEmbeddingService).rankTables(eq(42L), anyString(), anyString(), eq(10),
+        verify(tableEmbeddingService).rankTables(eq(42L), anyString(), anyString(), eq(20),
                 eq(0D), eq(0.5D));
     }
 }

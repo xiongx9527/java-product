@@ -1125,19 +1125,30 @@ public class SchemaContextBuilder {
             String mode = chatArg("chat.table_recall_mode", "economical");
             int configuredTopN = chatInt("chat.table_recall_top_n", loadConfig().getTableCount());
             int topN = configuredTopN > 0 ? configuredTopN : loadConfig().getTableCount();
-            // Dify 权重设置：语义权重 + 关键词权重 = 1（关键词权重 = 1 - 语义权重）。
-            // 语义权重=1 纯向量、=0 纯全文；缺省 0.7 对齐 Dify。兼容旧开关：显式关过语义向量 → 0。
-            double semanticWeight = chatDouble("chat.table_recall_semantic_weight", 0.7D);
-            Boolean oldSemantic = chatBoolOrNull("chat.table_recall_semantic");
-            if (oldSemantic != null && !oldSemantic
-                    && chatArg("chat.table_recall_semantic_weight", null) == null) {
-                semanticWeight = 0D;
-            }
-            double similarity = chatDouble("chat.table_recall_similarity", 0.5D);
             boolean highQuality = "high_quality".equalsIgnoreCase(mode)
                     || "quality".equalsIgnoreCase(mode);
+            // Dify 约束：经济型索引只有全文检索，不支持语义/混合与权重；质量型才支持语义权重与重排。
+            double semanticWeight;
+            double similarity;
+            if (!highQuality) {
+                semanticWeight = 0D;   // 经济型强制纯全文，忽略配置的语义权重
+                similarity = 0D;       // 全文检索无向量分，阈值无意义
+            } else {
+                semanticWeight = chatDouble("chat.table_recall_semantic_weight", 0.7D);
+                Boolean oldSemantic = chatBoolOrNull("chat.table_recall_semantic");
+                if (oldSemantic != null && !oldSemantic
+                        && chatArg("chat.table_recall_semantic_weight", null) == null) {
+                    semanticWeight = 0D;
+                }
+                similarity = chatDouble("chat.table_recall_similarity", 0.5D);
+            }
             if (!highQuality || askDataLlmPort == null) {
-                List<Long> ranked = tableEmbeddingService.rankTables(dsId, question, matchText, topN,
+                // Dify 经济型只有「召回数量 TopK」（无 TopN/rerank）；TopK 缺省时沿用旧 topN 口径兜底。
+                int topK = chatInt("chat.table_recall_top_k", topN);
+                if (topK <= 0) {
+                    topK = topN;
+                }
+                List<Long> ranked = tableEmbeddingService.rankTables(dsId, question, matchText, topK,
                         semanticWeight, similarity);
                 return ranked.isEmpty() ? orderedIds : ranked;
             }

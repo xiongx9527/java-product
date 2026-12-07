@@ -24,6 +24,9 @@ const state = reactive({
   }),
 })
 provide('parameterForm', state.parameterForm)
+// Dify 约束：经济型索引只有全文检索，语义/混合/权重/重排仅在质量型下可用
+const isHighQuality = computed(() =>
+  state.parameterForm['chat.table_recall_mode'] === 'high_quality')
 // Dify 权重：语义权重 + 关键词权重 = 1，UI 两侧同时显示
 const semanticWeight = computed(() => {
   const v = Number(state.parameterForm['chat.table_recall_semantic_weight'])
@@ -264,7 +267,12 @@ onMounted(() => {
               </el-select>
             </div>
           </div>
-          <div class="card-item">
+          <div v-if="!isHighQuality" class="card-item" style="width: 100%">
+            <div class="label" style="color: var(--ed-text-color-secondary)">
+              {{ t('parameter.economical_hint') }}
+            </div>
+          </div>
+          <div v-if="isHighQuality" class="card-item">
             <div class="label">
               {{ t('parameter.table_recall_retrieval_mode') }}
               <el-tooltip
@@ -285,7 +293,7 @@ onMounted(() => {
               </el-select>
             </div>
           </div>
-          <div class="card-item">
+          <div v-if="isHighQuality" class="card-item">
             <div class="label">
               {{ t('parameter.table_recall_semantic_weight') }}
               <el-tooltip
@@ -319,10 +327,10 @@ onMounted(() => {
           </div>
           <div class="card-item">
             <div class="label">
-              {{ t('parameter.table_recall_top_k') }}
+              {{ isHighQuality ? t('parameter.table_recall_top_k') : t('parameter.recall_count') }}
               <el-tooltip
                 effect="dark"
-                :content="t('parameter.table_recall_top_k_hint')"
+                :content="isHighQuality ? t('parameter.table_recall_top_k_hint') : t('parameter.recall_count_hint')"
                 placement="top"
               >
                 <el-icon size="16">
@@ -338,7 +346,7 @@ onMounted(() => {
               />
             </div>
           </div>
-          <div class="card-item">
+          <div v-if="isHighQuality" class="card-item">
             <div class="label">
               {{ t('parameter.table_recall_top_n') }}
               <el-tooltip
@@ -359,7 +367,7 @@ onMounted(() => {
               />
             </div>
           </div>
-          <div class="card-item">
+          <div v-if="isHighQuality" class="card-item">
             <div class="label">
               {{ t('parameter.table_recall_similarity') }}
               <el-tooltip

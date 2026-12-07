@@ -118,7 +118,10 @@
     "table_recall_retrieval_mode_hint": "语义=仅向量、全文=仅关键词、混合=两者加权。选择会自动设置下方语义/关键词权重（仿 Dify）",
     "retrieval_semantic": "语义检索",
     "retrieval_full_text": "全文检索",
-    "retrieval_hybrid": "混合检索"
+    "retrieval_hybrid": "混合检索",
+    "economical_hint": "经济型索引：仅全文检索（无语义/权重/重排），按「召回数量」取表。",
+    "recall_count": "召回数量",
+    "recall_count_hint": "经济型下直接作为最终取表的数量"
   },
   "prompt": {
     "default_password": "默认密码：{msg}",
