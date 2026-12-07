@@ -110,7 +110,7 @@ class SqlbotMcpCompatControllerTest {
 
     @Test
     void mcpQuestionNonStreamPassesIntStrUnionArgs() throws Exception {
-        when(tools.mcp_question(eq(5L), eq("q"), eq(7L), isNull(), isNull(), eq(false), eq(true)))
+        when(tools.mcp_question(eq(5L), eq("q"), eq(7L), isNull(), isNull(), eq(false), isNull(), eq(true)))
                 .thenReturn("{\"success\":true,\"record_id\":1,\"sql\":\"SELECT 1\"}");
         mvc.perform(post("/api/v1/mcp/mcp_question")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -137,7 +137,7 @@ class SqlbotMcpCompatControllerTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
                 .andExpect(content().string(containsString("data:{\"type\":\"question\"")));
 
-        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -160,7 +160,7 @@ class SqlbotMcpCompatControllerTest {
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(questionService).streamQuestion(captor.capture(), any(HttpServletResponse.class));
         assertEquals(11L, captor.getValue().get("chat_id"));
-        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -183,7 +183,7 @@ class SqlbotMcpCompatControllerTest {
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(questionService).streamQuestion(captor.capture(), any(HttpServletResponse.class));
         assertEquals(9L, captor.getValue().get("custom_model"));
-        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -204,7 +204,7 @@ class SqlbotMcpCompatControllerTest {
 
     @Test
     void mcpQuestionNonStreamFailureReturns500WithMessage() throws Exception {
-        when(tools.mcp_question(eq(5L), eq("q"), isNull(), isNull(), isNull(), eq(false), isNull()))
+        when(tools.mcp_question(eq(5L), eq("q"), isNull(), isNull(), isNull(), eq(false), isNull(), isNull()))
                 .thenReturn("{\"success\":false,\"message\":\"boom\",\"record_id\":3}");
         mvc.perform(post("/api/v1/mcp/mcp_question")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -249,7 +249,7 @@ class SqlbotMcpCompatControllerTest {
         }
 
         verify(tools, never()).resolveChatForQuestion(any(), any());
-        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any());
+        verify(tools, never()).mcp_question(any(), any(), any(), any(), any(), any(), any(), any());
         verify(questionService, never()).streamQuestion(anyMap(), any(HttpServletResponse.class));
     }
 

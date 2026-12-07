@@ -56,7 +56,7 @@ askdata 的鉴权统一基于 Sa-Token（令牌头名 X-SQLBOT-TOKEN、令牌前
 | /mcp_ws_list | token（也可 query） | 当前用户可管理的工作空间数组 |
 | /mcp_ds_list（别名 /mcp_datasource_list） | token, oid? | 数据源数组（按用户过滤；管理员可指定 oid） |
 | /mcp_model_list | token, oid | 当前工作空间可用模型数组 |
-| /mcp_question | token, chat_id?, question, datasource_id?, custom_model?, lang?, stream?, return_img? | 问数。stream 缺省/true 返回 text/event-stream（SSE）；显式 false 返回 JSON。支持自定义模型与出图 |
+| /mcp_question | token, chat_id?, question, datasource_id?, custom_model?, lang?, stream?, with_chart?, return_img? | 问数。stream 缺省/true 返回 text/event-stream（SSE）；显式 false 返回 JSON。with_chart 缺省 false 只返回数据（省约 1.4s），true 才生成图表 |
 | /mcp_assistant | question, url, authorization, stream?, datasourceId? | 助手对话。stream 缺省/true 返回 SSE；url/authorization 必填，以合成身份创建会话 |
 
 问数 SSE 帧格式与 ChatQuestionService 一致（type=error / finish 等），前端按事件流消费即可。
@@ -101,10 +101,10 @@ askdata 的鉴权统一基于 Sa-Token（令牌头名 X-SQLBOT-TOKEN、令牌前
 - 响应：当前工作空间可用模型数组（含模型标识与是否默认）。
 
 **/mcp_question**
-- 请求：token(string, 必填)、chat_id?(int|string)、question(string, 必填)、datasource_id?(int|string)、custom_model?(int|string)、lang?(string, 如 zh-CN)、stream?(bool, 默认 true)、return_img?(bool, 默认 true)
+- 请求：token(string, 必填)、chat_id?(int|string)、question(string, 必填)、datasource_id?(int|string)、custom_model?(int|string)、lang?(string, 如 zh-CN)、stream?(bool, 默认 true)、with_chart?(bool, 默认 false)、return_img?(bool, 默认 true，仅 with_chart=true 时生效)
 - 响应（stream=true）：text/event-stream，逐帧 data: {...}；帧 type 取值：sql（生成的 SQL）、data / rows（结果数据）、error（运行期错误，紧随 finish 结束）、finish（结束帧）。
 - 响应（stream=false）：JSON 聚合问数结果（含 SQL、结果行 / 数据、记录 ID、可选 imageUrl）；运行期错误返回 500 {success:false, message, record_id?}。
-- 说明：return_img=false 不渲染图表（响应不含 imageUrl）；custom_model 为按次选模型 ID（不可用返回 mcp.error.custom.model.unavailable）；chat_id 续接会话须归属当前用户 / 工作空间。
+- 说明：with_chart 缺省 false 走 QUERY_DATA 快路径（只生成 SQL + 执行，不生成图表配置与图片，省约 1.4s），显式 true 才生成图表；return_img=false 不渲染图片（响应不含 imageUrl，仅 with_chart=true 时生效）；custom_model 为按次选模型 ID（不可用返回 mcp.error.custom.model.unavailable）；chat_id 续接会话须归属当前用户 / 工作空间。
 
 **/mcp_assistant**
 - 请求：question(string, 必填；兼容早期 message 字段)、url(string, 必填)、authorization(string, 必填)、stream?(bool, 默认 true，工具层忽略、HTTP 层按 stream 分流)、datasourceId?(long)
@@ -126,7 +126,7 @@ askdata 的鉴权统一基于 Sa-Token（令牌头名 X-SQLBOT-TOKEN、令牌前
 | workspace_list | 无 | 当前用户可管理的工作空间 |
 | model_list | 无 | 当前工作空间可用对话模型 |
 | chat_start | datasourceId?, question? | 开启问数会话，返回 chat_id |
-| question_answer | question, datasourceId?, chatId?, customModel?, returnImg? | 问数（NL2SQL → 只读执行 → 返回 SQL 与结果行） |
+| question_answer | question, datasourceId?, chatId?, customModel?, withChart?, returnImg? | 问数（NL2SQL → 只读执行 → 返回 SQL 与结果行）；withChart 缺省 false 不生成图表 |
 
 
 ### 3.1 原生 MCP：工具参数与响应明细
@@ -141,7 +141,7 @@ askdata 的鉴权统一基于 Sa-Token（令牌头名 X-SQLBOT-TOKEN、令牌前
 | workspace_list | 无 | [{id, name}]（当前用户可管理的工作空间） |
 | model_list | 无 | 当前工作空间可用模型数组（含默认标记） |
 | chat_start | datasourceId?(long), question?(string) | {access_token, chat_id} |
-| question_answer | question(string), datasourceId?(long), chatId?(long), customModel?(long), returnImg?(bool, 默认 true) | 自包含 Markdown 字符串（含 **问**、**记录 ID**、**SQL** 与结果 Markdown 表格；return_img 命中且出图成功时附 imageUrl）；失败 {error} |
+| question_answer | question(string), datasourceId?(long), chatId?(long), customModel?(long), withChart?(bool, 默认 false), returnImg?(bool, 默认 true，仅 withChart=true 时生效) | 自包含 Markdown 字符串（含 **问**、**记录 ID**、**SQL** 与结果 Markdown 表格；withChart=true 且出图成功时附 imageUrl）；失败 {error} |
 
 说明：原生 MCP 的 question_answer 单次返回 Markdown（非 SSE）；兼容 REST 层 /mcp_question 才是 SSE 流。两者底层问数逻辑（NL2SQL → 只读执行）一致。
 
@@ -153,7 +153,7 @@ askdata 的鉴权统一基于 Sa-Token（令牌头名 X-SQLBOT-TOKEN、令牌前
 1. 换 token：POST /api/v1/mcp/access_token {username, password} → 取 access_token。
 2. 列数据源：POST /api/v1/mcp/mcp_ds_list {token} → 选 datasource_id。
 3. 问数（流式）：POST /api/v1/mcp/mcp_question {token, question, datasource_id, stream:true} → 消费 SSE，得到 NL2SQL 生成的 SQL 与结果行。
-4. 如需多轮，带 chat_id 续接；需要图表可设 return_img:true。
+4. 如需多轮，带 chat_id 续接；需要图表可设 withChart:true（returnImg 仅在 withChart=true 时生效）。
 
 若按标准 MCP 客户端接入，则用原生 /mcp：initialize → 调用 question_answer 工具（token 经 X-SQLBOT-TOKEN 头）。
 

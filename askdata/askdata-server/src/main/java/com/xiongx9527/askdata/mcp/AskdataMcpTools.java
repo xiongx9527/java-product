@@ -235,12 +235,13 @@ public class AskdataMcpTools {
         return mapper.writeValueAsString(out);
     }
 
-    @Tool(value = "question_answer", description = "问数：自然语言转SQL并只读执行，返回 SQL 与结果行；可指定 datasourceId、chatId、customModel、returnImg（对齐 SQLBot mcp_question）")
+    @Tool(value = "question_answer", description = "问数：自然语言转SQL并只读执行，返回 SQL 与结果行；可指定 datasourceId、chatId、customModel、withChart、returnImg（对齐 SQLBot mcp_question）")
     public String question_answer(@ToolArg(value = "question", description = "自然语言问题（问数输入）") String question,
                                  @ToolArg(value = "datasourceId", required = false, description = "数据源 ID，指定查询的数据源；不传则使用默认数据源") Long datasourceId,
                                  @ToolArg(value = "chatId", required = false, description = "会话 ID，续接已有问数会话并落库；不传则新建会话") Long chatId,
                                  @ToolArg(value = "customModel", required = false, description = "按次指定对话模型 ID，不传则使用工作空间默认模型") Long customModel,
-                                 @ToolArg(value = "returnImg", required = false, description = "是否返回图片结果（true 出图，默认 true）") Boolean returnImg) throws Exception {
+                                 @ToolArg(value = "withChart", required = false, description = "是否生成图表（默认 false 只返回数据，省约 1.4s；true 才生成图表配置与图片）") Boolean withChart,
+                                 @ToolArg(value = "returnImg", required = false, description = "是否渲染图片（仅 withChart=true 时生效，默认 true）") Boolean returnImg) throws Exception {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         if (question == null || question.trim().isEmpty()) {
             Map<String, Object> err = new LinkedHashMap<String, Object>();
@@ -262,6 +263,7 @@ public class AskdataMcpTools {
         if (returnImg != null) {
             body.put("return_img", returnImg);
         }
+        applyFinishStep(body, withChart);
         Map<String, Object> result;
         try {
             result = SpringUtils.getBean(ChatQuestionService.class).ask(body);
@@ -281,6 +283,20 @@ public class AskdataMcpTools {
      */
     static boolean shouldReturnImage(Boolean returnImg) {
         return returnImg == null || returnImg;
+    }
+
+    /**
+     * MCP 问数默认跳过图表生成与出图（省钱省时）：图表 LLM + SSR 渲染约 1.4s，
+     * 而 MCP 客户端用结构化数据自行渲染，不需要服务端图片。
+     *
+     * <p>业务显式传 {@code withChart=true} 时走完整链路（生成图表配置 + 图片）；
+     * 未传 / false 时注入 {@code finish_step=QUERY_DATA}，命中
+     * {@code ChatQuestionService} 的快路径，只到 SQL + 数据为止。</p>
+     */
+    static void applyFinishStep(Map<String, Object> body, Boolean withChart) {
+        if (!Boolean.TRUE.equals(withChart)) {
+            body.put("finish_step", "QUERY_DATA");
+        }
     }
 
     /**
@@ -566,7 +582,8 @@ public class AskdataMcpTools {
                                @ToolArg(value = "custom_model", required = false, description = "对话模型（SQLBot 兼容命名，数字 ID）") Long customModel,
                                @ToolArg(value = "lang", required = false, description = "回答语言，如 zh / en") String lang,
                                @ToolArg(value = "stream", required = false, description = "是否流式返回结果") Boolean stream,
-                               @ToolArg(value = "return_img", required = false, description = "是否返回图片结果（SQLBot 兼容命名）") Boolean returnImg) throws Exception {
+                               @ToolArg(value = "with_chart", required = false, description = "是否生成图表（默认 false 只返回数据，省约 1.4s；true 才生成图表配置与图片）") Boolean withChart,
+                               @ToolArg(value = "return_img", required = false, description = "是否渲染图片（仅 with_chart=true 时生效，SQLBot 兼容命名）") Boolean returnImg) throws Exception {
         ObjectMapper mapper = SpringUtils.getBean(ObjectMapper.class);
         Locale previous = LocaleContextHolder.getLocale();
         try {
@@ -606,6 +623,7 @@ public class AskdataMcpTools {
             if (returnImg != null) {
                 body.put("return_img", returnImg);
             }
+            applyFinishStep(body, withChart);
             Map<String, Object> result = SpringUtils.getBean(ChatQuestionService.class).ask(body);
             // A15：非交互问答在 JSON 中附带自包含 Markdown（记录 ID + 结果表格 + 图片行），与 SSE 帧解耦
             result.put("markdown", toMarkdownAnswer(result, question));

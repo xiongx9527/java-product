@@ -119,7 +119,8 @@ public class SqlbotMcpCompatController {
         String json = tools.get().mcp_question(
                 longOrNull(body, "chat_id"), text(body, "question"),
                 longOrNull(body, "datasource_id"), longOrNull(body, "custom_model"),
-                text(body, "lang"), Boolean.FALSE, boolOrNull(body, "return_img"));
+                text(body, "lang"), Boolean.FALSE, boolOrNull(body, "with_chart"),
+                boolOrNull(body, "return_img"));
         write(response, respondQuestion(json));
     }
 
