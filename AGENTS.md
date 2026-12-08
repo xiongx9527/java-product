@@ -41,6 +41,22 @@
 - **能力扩展**：MCP（原生 http-sse + SQLBot 兼容 REST）、OAuth 2.0 授权服务器、嵌入挂件
 - **文档**：Markdown（`askdata/integration/` 下有对接文档）
 
+## 可配置问数能力（参数配置页 `/system/parameter`）
+
+以下能力通过 `sys_arg` 的 `chat.*` 键配置，参数配置页有对应 UI；改这些值**不需要重建镜像**。
+
+- **表召回策略（仿 Dify）**：`chat.table_recall_mode`（`economical` 经济型 / `high_quality` 质量型）、
+  `chat.table_recall_retrieval_mode`（`semantic` / `full_text` / `hybrid`，与语义权重双向联动）、
+  `chat.table_recall_semantic_weight`（语义权重，关键词权重 = 1 - 语义）、
+  `chat.table_recall_top_k`、`chat.table_recall_top_n`、`chat.table_recall_similarity`。
+  经济型只有全文检索（无语义/权重/重排/TopN），质量型才有向量+词法+rerank。
+- **SQL 生成缓存（查询向量直存 Qdrant）**：`chat.sql_cache_enabled`、`chat.sql_cache_similarity`（默认 0.85）、
+  `chat.sql_cache_retain_days`（默认 7，0=不清理）。缓存存 `askdata-sql_cache` 集合，
+  按 oid/dsKey/modelId/contextHash payload 隔离；命中复用 SQL 但**每次仍执行 SQL 取实时数据**。
+  生命周期联动：数据源删除按 dsKey 清、工作空间删除按 oid 清；`@Scheduled` 每小时按 dayBucket 清过期桶。
+  embedding 不可用时自动降级为不缓存。
+- 新增此类配置时：前端加 `state.parameterForm` 默认值 + `loadData` 数值 key 转换 + 卡片 UI + 5 个 locale 文案；后端读 `chatBool/chatInt/chatDouble` 带默认值，未配置时保持旧行为。
+
 ## 环境要求
 
 - JDK 17（编译目标 Java 8）
@@ -87,6 +103,9 @@ DOCKER_BUILDKIT=1 docker buildx build -f askdata/deploy/docker/Dockerfile \
 - **模块边界**：优先复用已有的 service/adapter/util，避免跨模块随意耦合。新增 MCP 工具时优先走现有实现的委托而非重复逻辑（参考 `SqlbotMcpCompatController` 的别名映射思路）。
 - **MCP 鉴权**：MCP 工具方法**不接收 token 参数**，身份统一由 sa-token-login provider 从 `X-SQLBOT-TOKEN: Bearer`（或 `Authorization: Bearer`）注入 `StpUtil` 上下文；工具内用 `CurrentUserService.currentUser()` 取当前用户。新增工具沿用此约定，不要再加 `bindTokenStrict` 之类的手动绑定。
 - **OAuth 回调**：`oauth_redirect_uri` 用 `;` 或换行可配多个，逐字精确匹配，不要放宽成域名/前缀匹配（防开放重定向）。OAuth 相关错误文案走 i18n key（`oauth.*`），不要硬编码中文。
+  - 小熊助手三个环境的回调地址都已注册在应用 `204818400600075`（app_id `9a037cee2e2d4185b51b3252eb238299`）：`xiaoxiongapp-dev://oauth/callback`、`xiaoxiongapp-test://oauth/callback`、`xiaoxiongapp://oauth/callback`（另保留本地 `http://127.0.0.1:9099/callback`）。新增环境按同一格式追加即可，不要改匹配逻辑。
+- **MCP 问数出图**：`question_answer` / `mcp_question` 的 `withChart`（`with_chart`）默认 false —— 走 `finish_step=QUERY_DATA` 快路径只返回 SQL + 数据；业务显式传 true 才生成图表。MCP 客户端用结构化数据自行渲染，不要再默认出图。
+- **向量配置**：embedding 模型地址、rerank 模型地址由 `ai_model` 表加密存储（`CryptoUtil` 的 SQLBot AES 密钥，见代码常量），线上 embedding 走 model-proxy 的 `/embed/v1`（模型 `bge-m3:latest`，Ollama 11434），rerank 走 `/rerank/v1/rerank`。model-proxy 的 `EMBED_UPSTREAM_*` 配置在 `voice.config_kv`，代理重启可能重置，发现 embedding 报"模型未找到"时先查这里。
 - **异常与日志**：沿用模块已有的异常体系与日志框架用法。
 - **配置**：敏感信息不要硬编码，使用配置文件或环境变量。CORS 允许来源走 `ASKDATA_CORS_ORIGINS`。
 - **测试**：改动接口/控制器时同步补充或更新单元测试。提交前确保相关测试可通过。
