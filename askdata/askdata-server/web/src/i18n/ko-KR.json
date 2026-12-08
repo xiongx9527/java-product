@@ -121,7 +121,14 @@
     "retrieval_hybrid": "하이브리드 검색",
     "economical_hint": "경제형 인덱스: 전문 검색만 (시맨틱/가중치/리랭킹 없음),召回 수로 테이블을 가져옵니다.",
     "recall_count": "召回 수",
-    "recall_count_hint": "경제형에서는 최종 테이블 수로 사용됩니다"
+    "recall_count_hint": "경제형에서는 최종 테이블 수로 사용됩니다",
+    "sql_cache_title": "SQL 생성 캐시",
+    "sql_cache_enabled": "유사 질문 캐시 사용",
+    "sql_cache_enabled_hint": "유사 질문은 생성된 SQL을 재사용(LLM 생략), 단 SQL은 매번 실행해 실시간 데이터를 가져옵니다",
+    "sql_cache_similarity": "유사도 임계값",
+    "sql_cache_similarity_hint": "질문 벡터 코사인 유사도가 이 값 이상이어야 캐시 히트 (기본 0.85, 높을수록 보수적); embedding 사용 불가 시 텍스트 정확 일치로 폴백",
+    "sql_cache_retain_days": "캐시 보관 일수",
+    "sql_cache_retain_days_hint": "벡터 캐시 항목 보관 일수, 0 = 보관 안 함 (매일 만료 데이터 정리)"
   },
   "prompt": {
     "default_password:": "기본 비밀번호:{msg}",

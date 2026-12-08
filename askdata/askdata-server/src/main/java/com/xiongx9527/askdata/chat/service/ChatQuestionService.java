@@ -27,10 +27,13 @@ import com.xiongx9527.askdata.system.repository.SysArgRepository;
 import com.xiongx9527.askdata.system.service.CurrentUserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -205,6 +208,79 @@ public class ChatQuestionService {
 
     /** A7: i18n 消息解析（错误文案统一走 messageResolver）。 */
     private final com.xiongx9527.askdata.common.i18n.MessageResolver messageResolver;
+
+    // ------------------------------------------------------------------
+    // SQL 生成缓存（查询向量检索：存「问题向量 + SQL」到 Qdrant，复用相似问题的 SQL）
+    // ------------------------------------------------------------------
+
+    /** SQL 向量缓存服务：查/存都按查询向量检索，SQL 每次仍实时执行。 */
+    private SqlVectorCacheService sqlVectorCacheService;
+
+    @Autowired(required = false)
+    public void setSqlVectorCacheService(SqlVectorCacheService sqlVectorCacheService) {
+        this.sqlVectorCacheService = sqlVectorCacheService;
+    }
+
+    /**
+     * 上下文指纹（隔离维度）：除最后一条 user 问题外的全部消息（system/assistant/历史）的 SHA-256。
+     * 覆盖权限/schema/术语/提示词/多轮历史——任一变化则缓存不共享，避免跨上下文串用 SQL。
+     */
+    private String sqlContextHash(List<ModelMessage> messages) {
+        StringBuilder context = new StringBuilder();
+        int lastUser = -1;
+        for (int i = 0; i < messages.size(); i++) {
+            if ("user".equalsIgnoreCase(messages.get(i).role)) {
+                lastUser = i;
+            }
+        }
+        for (int i = 0; i < messages.size(); i++) {
+            if (i == lastUser) {
+                continue;
+            }
+            ModelMessage m = messages.get(i);
+            context.append(m.role).append(':').append(m.content).append('\n');
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(context.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(64);
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "default";
+        }
+    }
+
+    /** 查缓存：用查询向量检索相似历史 SQL；未启用/未命中返回 null（走 LLM 生成）。 */
+    private SqlJsonResult cachedSql(long oid, String datasourceKey, String modelId, String contextHash,
+                                    String question) {
+        if (sqlVectorCacheService == null || !chatBool("chat.sql_cache_enabled", true)) {
+            return null;
+        }
+        String model = modelId == null || modelId.isEmpty() ? "default" : modelId;
+        String cached = sqlVectorCacheService.find(oid, datasourceKey, model, contextHash, question,
+                chatDouble("chat.sql_cache_similarity", 0.85D), 0L);
+        if (cached == null || cached.isEmpty()) {
+            return null;
+        }
+        SqlJsonResult hit = new SqlJsonResult();
+        hit.success = true;
+        hit.sql = cached;
+        return hit;
+    }
+
+    /** 回填缓存：把查询向量 + 生成的 SQL upsert 到向量库。 */
+    private void cacheSql(long oid, String datasourceKey, String modelId, String contextHash,
+                          String question, SqlJsonResult result) {
+        if (sqlVectorCacheService == null || !chatBool("chat.sql_cache_enabled", true)
+                || result == null || !result.success || result.sql == null || result.sql.isEmpty()) {
+            return;
+        }
+        String model = modelId == null || modelId.isEmpty() ? "default" : modelId;
+        sqlVectorCacheService.save(oid, datasourceKey, model, contextHash, question, result.sql);
+    }
 
     // ==================================================================
     // POST /chat/question
@@ -398,15 +474,24 @@ public class ChatQuestionService {
                                 dynamic.getTableRules())
                         : schemaContextBuilder.buildSqlMessages(question, dsId, knowledge.getTerminologyText(),
                                 customPromptText, knowledge.getSqlExamples(), historyMessages, matchText);
-                String sqlText = generateText(writer, oid, aiModel, sqlMessages, "sql-result", totalTokens, sqlUsage);
-                // 框架优先：委派 fw-plus-ai-askdata 的 SQL 精炼（抽取 + 本地校验 + 修复轮），
-                // 复用框架通用 SQL 引擎；无可用模型 / 框架不可用时回退产品原生 ①号解析 + 修复轮。
-                SqlJsonResult sqlJson = null;
-                if (frameworkAdapter != null) {
-                    com.xiongx9527.fw.plus.ai.askdata.capability.SqlGenResult fr =
-                            frameworkAdapter.refineSql(oid, question, sqlText, sqlMessages);
-                    if (fr != null) {
-                        sqlJson = toSqlJsonResult(fr);
+                // SQL 生成缓存：命中则复用已生成的 SQL（跳过 LLM 2.8s），但下方仍每次执行 SQL 取实时数据。
+                // 缓存按 工作空间(oid) + 数据源 + 模型 显式隔离，跨租户/跨库不共享。
+                String datasourceKey = dynamic != null ? "dyn:" + dynamic.getName() : String.valueOf(dsId);
+                String modelId = aiModel == null || aiModel.id == 0L ? "default" : Long.toString(aiModel.id);
+                String contextHash = sqlContextHash(sqlMessages);
+                SqlJsonResult sqlJson = cachedSql(oid, datasourceKey, modelId, contextHash, question);
+                boolean sqlCacheHit = sqlJson != null;
+                String sqlText = sqlJson == null ? null : sqlJson.sql;
+                if (sqlJson == null) {
+                    sqlText = generateText(writer, oid, aiModel, sqlMessages, "sql-result", totalTokens, sqlUsage);
+                    // 框架优先：委派 fw-plus-ai-askdata 的 SQL 精炼（抽取 + 本地校验 + 修复轮），
+                    // 复用框架通用 SQL 引擎；无可用模型 / 框架不可用时回退产品原生 ①号解析 + 修复轮。
+                    if (frameworkAdapter != null) {
+                        com.xiongx9527.fw.plus.ai.askdata.capability.SqlGenResult fr =
+                                frameworkAdapter.refineSql(oid, question, sqlText, sqlMessages);
+                        if (fr != null) {
+                            sqlJson = toSqlJsonResult(fr);
+                        }
                     }
                 }
                 if (sqlJson == null) {
@@ -438,6 +523,9 @@ public class ChatQuestionService {
                             : (sqlJson.message == null ? "SQL 生成失败" : sqlJson.message);
                     emitError(writer, reason);
                     return;
+                }
+                if (!sqlCacheHit) {
+                    cacheSql(oid, datasourceKey, modelId, contextHash, question, sqlJson);
                 }
                 String sql = sqlJson.sql;
                 String chartType = sqlJson.chartType;
@@ -1221,6 +1309,19 @@ public class ChatQuestionService {
         return row.isPresent() ? Boolean.parseBoolean(Rows.str(row.get(), "pval")) : def;
     }
 
+    /** 读取 chat.* 浮点参数（sys_arg）；缺失/非法返回默认值。 */
+    private double chatDouble(String pkey, double def) {
+        Optional<Map<String, Object>> row = sysArgRepository.findByPkey(pkey);
+        if (!row.isPresent()) {
+            return def;
+        }
+        try {
+            return Double.parseDouble(Rows.str(row.get(), "pval").trim());
+        } catch (RuntimeException e) {
+            return def;
+        }
+    }
+
     /**
      * 数据源解析（A5/M2/D5）：会话已绑定 &gt; 请求显式 {@code datasource_id} &gt; RAG 选库。
      * 显式数据源仍校验存在性与工作空间归属，最终数据源在记录创建后统一做使用授权复检。
@@ -1688,12 +1789,12 @@ public class ChatQuestionService {
      * A12：SQL 生成结果的结构化 JSON 解析载体（{success,sql,brief,chart-type,tables}）。
      * 当 {@link #success} 为 false 或解析失败时，{@link #message} 携带明确错误原因。
      */
-    static final class SqlJsonResult {
-        boolean success;
-        String sql;
-        String brief;
-        String chartType;
-        List<String> tables = new ArrayList<>();
+    public static final class SqlJsonResult {
+        public boolean success;
+        public String sql;
+        public String brief;
+        public String chartType;
+        public List<String> tables = new ArrayList<>();
         String message;
     }
 

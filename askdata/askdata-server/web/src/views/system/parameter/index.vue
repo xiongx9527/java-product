@@ -21,6 +21,9 @@ const state = reactive({
     'chat.table_recall_top_k': 20,
     'chat.table_recall_top_n': 10,
     'chat.table_recall_similarity': 0.5,
+    'chat.sql_cache_enabled': true,
+    'chat.sql_cache_similarity': 0.85,
+    'chat.sql_cache_retain_days': 7,
   }),
 })
 provide('parameterForm', state.parameterForm)
@@ -69,7 +72,9 @@ const loadData = () => {
             item.pkey === 'chat.table_recall_top_k' ||
             item.pkey === 'chat.table_recall_top_n' ||
             item.pkey === 'chat.table_recall_semantic_weight' ||
-            item.pkey === 'chat.table_recall_similarity'
+            item.pkey === 'chat.table_recall_similarity' ||
+            item.pkey === 'chat.sql_cache_similarity' ||
+            item.pkey === 'chat.sql_cache_retain_days'
           ) {
             const num = Number(item.pval)
             state.parameterForm[item.pkey] = Number.isFinite(num) ? num : item.pval
@@ -387,6 +392,77 @@ onMounted(() => {
                 max="1"
                 :step="0.05"
                 :precision="2"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SQL 生成缓存（相似问题复用 SQL，数据仍实时查询） -->
+      <div class="card">
+        <div class="card-title">
+          {{ t('parameter.sql_cache_title') }}
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr">
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.sql_cache_enabled') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.sql_cache_enabled_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-switch v-model="state.parameterForm['chat.sql_cache_enabled']" />
+            </div>
+          </div>
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.sql_cache_similarity') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.sql_cache_similarity_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-input-number
+                v-model.number="state.parameterForm['chat.sql_cache_similarity']"
+                :min="0"
+                :max="1"
+                :step="0.01"
+                :precision="2"
+                :disabled="!state.parameterForm['chat.sql_cache_enabled']"
+              />
+            </div>
+          </div>
+          <div class="card-item">
+            <div class="label">
+              {{ t('parameter.sql_cache_retain_days') }}
+              <el-tooltip
+                effect="dark"
+                :content="t('parameter.sql_cache_retain_days_hint')"
+                placement="top"
+              >
+                <el-icon size="16">
+                  <icon_info_outlined_1></icon_info_outlined_1>
+                </el-icon>
+              </el-tooltip>
+            </div>
+            <div class="value">
+              <el-input-number
+                v-model.number="state.parameterForm['chat.sql_cache_retain_days']"
+                :min="0"
+                step="1"
               />
             </div>
           </div>

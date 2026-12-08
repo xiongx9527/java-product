@@ -30,6 +30,10 @@ public class WorkspaceCleanupService {
 
     private final EmbeddingService embeddingService;
 
+    /** SQL 生成向量缓存（工作空间删除时按 oid 清理）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.xiongx9527.askdata.chat.service.SqlVectorCacheService sqlVectorCacheService;
+
     public WorkspaceCleanupService(JdbcTemplate jdbc, EmbeddingService embeddingService) {
         this.jdbc = jdbc;
         this.embeddingService = embeddingService;
@@ -110,6 +114,10 @@ public class WorkspaceCleanupService {
         embeddingService.deleteEmbeddingsByPayload("data_training", "oid", oid);
         embeddingService.deleteEmbeddingsByPayload("core_datasource", "oid", oid);
         embeddingService.deleteEmbeddingsByPayload("core_table", "oid", oid);
+        // SQL 生成的查询向量缓存（askdata-sql_cache 集合）按 oid 清理
+        if (sqlVectorCacheService != null) {
+            sqlVectorCacheService.deleteByWorkspace(oid);
+        }
         if (vectorIds == null) {
             return;
         }

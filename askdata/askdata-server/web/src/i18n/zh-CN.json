@@ -121,7 +121,14 @@
     "retrieval_hybrid": "混合检索",
     "economical_hint": "经济型索引：仅全文检索（无语义/权重/重排），按「召回数量」取表。",
     "recall_count": "召回数量",
-    "recall_count_hint": "经济型下直接作为最终取表的数量"
+    "recall_count_hint": "经济型下直接作为最终取表的数量",
+    "sql_cache_title": "SQL 生成缓存",
+    "sql_cache_enabled": "启用相似问题缓存",
+    "sql_cache_enabled_hint": "相似问题复用已生成的 SQL，跳过 LLM；但每次仍执行 SQL 取实时数据",
+    "sql_cache_similarity": "相似度阈值",
+    "sql_cache_similarity_hint": "问题向量余弦相似度 ≥ 此值才命中缓存（默认 0.85，越高越保守）；embedding 不可用时退化为文本精确匹配",
+    "sql_cache_retain_days": "缓存保留天数",
+    "sql_cache_retain_days_hint": "向量缓存条目保留天数，0=不保留（每日定时清理过期数据）"
   },
   "prompt": {
     "default_password": "默认密码：{msg}",

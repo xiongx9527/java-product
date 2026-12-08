@@ -121,7 +121,14 @@
     "retrieval_hybrid": "Hybrid",
     "economical_hint": "Economical index: full-text only (no semantic/weight/rerank); tables are taken by Recall Count.",
     "recall_count": "Recall Count",
-    "recall_count_hint": "In economical mode this is the final number of tables taken"
+    "recall_count_hint": "In economical mode this is the final number of tables taken",
+    "sql_cache_title": "SQL Generation Cache",
+    "sql_cache_enabled": "Enable Similar-Question Cache",
+    "sql_cache_enabled_hint": "Reuse generated SQL for similar questions (skip LLM); SQL is still executed every time for live data",
+    "sql_cache_similarity": "Similarity Threshold",
+    "sql_cache_similarity_hint": "Cosine similarity of question vectors must reach this value to hit (default 0.85, higher = safer); falls back to exact text match when embedding unavailable",
+    "sql_cache_retain_days": "Cache Retention (days)",
+    "sql_cache_retain_days_hint": "Days to keep vector cache entries; 0 = no retention (daily cleanup of expired data)"
   },
   "prompt": {
     "default_password": "Default password:{msg}",

@@ -84,6 +84,10 @@ public class DatasourceService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.xiongx9527.askdata.ai.EmbeddingService embeddingService;
 
+    /** SQL 生成向量缓存（数据源删除时清理该 ds 的缓存条目）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.xiongx9527.askdata.chat.service.SqlVectorCacheService sqlVectorCacheService;
+
     /**
      * 行/列权限查询服务（A2 预览权限）。setter 注入：测试用旧构造器直连 mock 时可为 null，
      * 此时预览退化为无权限裁剪（仅管理员路径可达）。
@@ -334,6 +338,16 @@ public class DatasourceService {
         if (datasourceEmbeddingService != null) {
             com.xiongx9527.askdata.common.tx.AfterCommit.run(
                     () -> datasourceEmbeddingService.deleteEmbeddings(id, tableIds));
+        }
+        // SQL 生成向量缓存：删除该数据源的全部缓存条目（静态 dsKey=id / 动态 dsKey=dyn:name）
+        if (sqlVectorCacheService != null) {
+            long oid = currentUserService == null ? 0L : currentUserService.oidOf(currentUserService.currentUser());
+            com.xiongx9527.askdata.common.tx.AfterCommit.run(() -> {
+                sqlVectorCacheService.deleteByDatasource(oid, String.valueOf(id));
+                if (name != null && !name.isEmpty()) {
+                    sqlVectorCacheService.deleteByDatasource(oid, "dyn:" + name);
+                }
+            });
         }
         // 数据源删除：关闭并移除其连接池（对齐 SQLBot remove_pool）
         poolManager.removeDatasource(id);
