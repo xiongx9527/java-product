@@ -57,6 +57,22 @@ public class ChatKnowledgeService {
 
     private final ChatModelClient modelClient;
 
+    /** 查询向量缓存（关键词抽取结果复用；setter 注入，单测未注入时退化为不缓存）。 */
+    private SqlVectorCacheService sqlVectorCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSqlVectorCacheService(SqlVectorCacheService sqlVectorCacheService) {
+        this.sqlVectorCacheService = sqlVectorCacheService;
+    }
+
+    /** 当前用户服务（取 oid 做缓存隔离；单测未注入时 oid=0）。 */
+    private com.xiongx9527.askdata.system.service.CurrentUserService currentUserService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCurrentUserService(com.xiongx9527.askdata.system.service.CurrentUserService currentUserService) {
+        this.currentUserService = currentUserService;
+    }
+
     public ChatKnowledgeService(TerminologyRecallService terminologyRecallService,
                                 SchemaContextBuilder schemaContextBuilder, JdbcTemplate jdbc,
                                 ChatModelRouter modelRouter, ChatModelClient modelClient) {
@@ -214,7 +230,7 @@ public class ChatKnowledgeService {
         // §2.5：对齐 SQLBot 的顺序——先抽取关键词（带历史），再用「抽取词 or 原问题」做术语匹配
         // （llm.py:384 match_text = extracted_keywords or question）。此前是先按原始整句召回术语，
         // 抽取结果只进关键词落库，导致召回精度低于 SQLBot。
-        List<String> llmEntities = extractEntitiesWithLlm(question, historyText);
+        List<String> llmEntities = extractEntitiesWithLlm(question, historyText, oid);
         boolean keywordLlmUsed = llmEntities != null;
         String matchText = keywordLlmUsed && !llmEntities.isEmpty()
                 ? String.join(",", llmEntities) : question;
@@ -314,12 +330,29 @@ public class ChatKnowledgeService {
      * LLM 业务实体抽取：从「当前问题 + 前序问答」中抽核心业务实体，忽略时间/动作/修饰词。
      * 未配置可用对话模型或调用失败时返回 null（调用方退化为词法命中，不影响主链路）。
      */
-    private List<String> extractEntitiesWithLlm(String question, String historyText) {
+    private List<String> extractEntitiesWithLlm(String question, String historyText, long oid) {
         Optional<ChatModelRouter.ModelRef> chat = modelRouter.defaultChatModel();
         if (!chat.isPresent() || !chat.get().usable()) {
             return null;
         }
         ChatModelRouter.ModelRef model = chat.get();
+        String modelId = Long.toString(model.id);
+        // 追问上下文参与隔离：历史不同则实体抽取结果可能不同，不复用缓存
+        String ctxHash = historyText == null || historyText.trim().isEmpty()
+                ? "none" : Integer.toHexString(historyText.hashCode());
+        boolean cacheEnabled = sqlVectorCacheService != null && chatBool("chat.sql_cache_enabled", true);
+        double threshold = chatDouble("chat.sql_cache_similarity", 0.85D);
+        if (cacheEnabled) {
+            String cached = sqlVectorCacheService.findValue(
+                    "kw_cache", oid, "kw", modelId, ctxHash, question, threshold, 0L, "entities");
+            if (cached != null) {
+                List<String> entities = parseEntities(cached);
+                if (entities != null && !entities.isEmpty()) {
+                    log.info("关键词抽取缓存命中: {}", entities);
+                    return entities;
+                }
+            }
+        }
         List<ChatModelClient.ModelMessage> messages = new ArrayList<>();
         messages.add(new ChatModelClient.ModelMessage("system", com.xiongx9527.askdata.common.i18n.I18n.msg("prompt.entity.extraction")));
         StringBuilder user = new StringBuilder();
@@ -332,10 +365,45 @@ public class ChatKnowledgeService {
         try {
             String raw = modelClient.generate(model.apiDomain, model.apiKey, model.baseModel, messages,
                     model.params, model.protocol);
-            return parseEntities(raw);
+            List<String> entities = parseEntities(raw);
+            if (cacheEnabled && entities != null && !entities.isEmpty()) {
+                sqlVectorCacheService.saveValue("kw_cache", oid, "kw", modelId, ctxHash,
+                        question, String.join(",", entities), "entities");
+            }
+            return entities;
         } catch (Exception e) {
             log.info("LLM 关键词抽取失败（退化为词法命中）: {}", e.getMessage());
             return null;
+        }
+    }
+
+    /** 读取 sys_arg 的 chat.* 参数值；缺失返回 null。 */
+    private String chatArg(String pkey) {
+        try {
+            java.util.List<String> rows = jdbc.queryForList(
+                    "SELECT pval FROM sys_arg WHERE pkey = ? LIMIT 1", String.class, pkey);
+            return rows.isEmpty() ? null : rows.get(0);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** chat.* 布尔参数（sys_arg）；缺失返回默认值。 */
+    private boolean chatBool(String pkey, boolean def) {
+        String v = chatArg(pkey);
+        return v == null ? def : Boolean.parseBoolean(v.trim());
+    }
+
+    /** chat.* 浮点参数（sys_arg）；缺失/非法返回默认值。 */
+    private double chatDouble(String pkey, double def) {
+        String v = chatArg(pkey);
+        if (v == null) {
+            return def;
+        }
+        try {
+            return Double.parseDouble(v.trim());
+        } catch (NumberFormatException e) {
+            return def;
         }
     }
 

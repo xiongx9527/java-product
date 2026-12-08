@@ -37,6 +37,9 @@ public class SqlVectorCacheService {
     /** 集合名（沿用 CollectionNaming 前缀，与 core_table 等集合并列）。 */
     private static final String COLLECTION_SUFFIX = "sql_cache";
 
+    /** 通用查询向量缓存集合后缀（关键词抽取等复用同一机制，与 SQL 缓存隔离）。 */
+    private static final String KW_COLLECTION_SUFFIX = "kw_cache";
+
     /** 默认 TTL（毫秒）：5 分钟，与 CacheProperties 缺省 300s 对齐。 */
     private static final long DEFAULT_TTL_MS = 5L * 60L * 1000L;
 
@@ -60,33 +63,40 @@ public class SqlVectorCacheService {
     }
 
     private String collection() {
+        return collectionOf(COLLECTION_SUFFIX);
+    }
+
+    private String collectionOf(String suffix) {
         String prefix = collectionNaming == null ? CollectionNaming.DEFAULT_PREFIX : collectionNaming.prefix();
-        return prefix + "-" + COLLECTION_SUFFIX;
+        return prefix + "-" + suffix;
     }
 
     /**
-     * 查缓存：按问题向量最近邻检索，过滤工作空间/数据源/模型/上下文/TTL，
-     * 且相似度 ≥ threshold。命中返回 SQL，否则 null。
+     * 通用查询向量缓存查询（SQL 缓存 / 关键词抽取缓存共用）。
+     *
+     * @param collectionSuffix 集合后缀（如 sql_cache / kw_cache）
+     * @param valueKey         payload 中承载缓存值的 key（如 sql / entities）
+     * @return 命中的缓存值，未命中/异常返回 null
      */
-    public String find(long oid, String datasourceKey, String modelId, String contextHash,
-                       String question, double threshold, long ttlMs) {
+    public String findValue(String collectionSuffix, long oid, String dsKey, String modelId, String ctxHash,
+                            String question, double threshold, long ttlMs, String valueKey) {
         if (vectorStore == null || embeddingService == null || question == null || question.trim().isEmpty()) {
             return null;
         }
         try {
             double[] vector = embeddingService.embed(question);
             if (vector == null) {
-                return null; // embedding 不可用 → 退化为不缓存，直接走 LLM
+                return null;
             }
             Filter filter = Filter.builder()
                     .eq("oid", oid)
-                    .eq("dsKey", datasourceKey == null ? "none" : datasourceKey)
+                    .eq("dsKey", dsKey == null ? "none" : dsKey)
                     .eq("modelId", modelId == null ? "default" : modelId)
-                    .eq("ctxHash", contextHash == null ? "" : contextHash)
+                    .eq("ctxHash", ctxHash == null ? "" : ctxHash)
                     .gt("createdAt", System.currentTimeMillis() - (ttlMs > 0 ? ttlMs : DEFAULT_TTL_MS))
                     .build();
             VectorSearchResult result = vectorStore.search(VectorSearchRequest.builder()
-                    .collection(collection())
+                    .collection(collectionOf(collectionSuffix))
                     .vector(vector)
                     .topK(1)
                     .filter(filter)
@@ -99,23 +109,23 @@ public class SqlVectorCacheService {
                 return null;
             }
             Map<String, Object> meta = hit.getDocument() == null ? null : hit.getDocument().getMetadata();
-            String sql = meta == null ? null : (String) meta.get("sql");
-            if (sql != null && !sql.isEmpty()) {
-                log.info("SQL 向量缓存命中（相似度 {}）: {}", String.format("%.3f", hit.getScore()),
-                        meta.get("question"));
-                return sql;
+            String value = meta == null ? null : (String) meta.get(valueKey);
+            if (value != null && !value.isEmpty()) {
+                log.info("查询向量缓存命中（{}，相似度 {}）: {}", valueKey,
+                        String.format("%.3f", hit.getScore()), meta.get("question"));
+                return value;
             }
         } catch (Exception e) {
-            log.info("SQL 向量缓存查询失败（忽略，走 LLM）: {}", e.getMessage());
+            log.info("查询向量缓存查询失败（忽略，走 LLM）: {}", e.getMessage());
         }
         return null;
     }
 
-    /** 回填：把问题向量 + 生成的 SQL upsert 到向量库。 */
-    public void save(long oid, String datasourceKey, String modelId, String contextHash,
-                     String question, String sql) {
+    /** 通用查询向量缓存回填（与 findValue 配套）。 */
+    public void saveValue(String collectionSuffix, long oid, String dsKey, String modelId, String ctxHash,
+                          String question, String value, String valueKey) {
         if (vectorStore == null || embeddingService == null || question == null || question.trim().isEmpty()
-                || sql == null || sql.isEmpty()) {
+                || value == null || value.isEmpty()) {
             return;
         }
         try {
@@ -125,22 +135,38 @@ public class SqlVectorCacheService {
             }
             Map<String, Object> metadata = new HashMap<String, Object>();
             metadata.put("oid", oid);
-            metadata.put("dsKey", datasourceKey == null ? "none" : datasourceKey);
+            metadata.put("dsKey", dsKey == null ? "none" : dsKey);
             metadata.put("modelId", modelId == null ? "default" : modelId);
-            metadata.put("ctxHash", contextHash == null ? "" : contextHash);
+            metadata.put("ctxHash", ctxHash == null ? "" : ctxHash);
             metadata.put("question", question);
-            metadata.put("sql", sql);
+            metadata.put(valueKey, value);
             long now = System.currentTimeMillis();
             metadata.put("createdAt", now);
-            // 按天分桶：定时任务用 deleteByMetadata 等值删除过期桶（框架原生支持）
             metadata.put("dayBucket", new java.text.SimpleDateFormat("yyyy-MM-dd")
                     .format(new java.util.Date(now)));
-            String id = "sqlcache-" + UUID.randomUUID().toString();
-            vectorStore.ensureCollection(collection(), vector.length);
-            vectorStore.upsert(collection(), id, vector, metadata);
+            String id = "cache-" + UUID.randomUUID().toString();
+            String col = collectionOf(collectionSuffix);
+            vectorStore.ensureCollection(col, vector.length);
+            vectorStore.upsert(col, id, vector, metadata);
         } catch (Exception e) {
-            log.info("SQL 向量缓存写入失败（忽略）: {}", e.getMessage());
+            log.info("查询向量缓存写入失败（忽略）: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 查缓存：按问题向量最近邻检索，过滤工作空间/数据源/模型/上下文/TTL，
+     * 且相似度 ≥ threshold。命中返回 SQL，否则 null。
+     */
+    public String find(long oid, String datasourceKey, String modelId, String contextHash,
+                       String question, double threshold, long ttlMs) {
+        return findValue(COLLECTION_SUFFIX, oid, datasourceKey, modelId, contextHash,
+                question, threshold, ttlMs, "sql");
+    }
+
+    /** 回填：把问题向量 + 生成的 SQL upsert 到向量库。 */
+    public void save(long oid, String datasourceKey, String modelId, String contextHash,
+                     String question, String sql) {
+        saveValue(COLLECTION_SUFFIX, oid, datasourceKey, modelId, contextHash, question, sql, "sql");
     }
 
     /** 工作空间删除时清理该空间的全部 SQL 缓存条目（oid 等值删除，下推到 Qdrant）。 */
@@ -150,9 +176,10 @@ public class SqlVectorCacheService {
         }
         try {
             vectorStore.deleteByMetadata(collection(), "oid", oid);
-            log.info("SQL 向量缓存清理（工作空间删除）: oid={}", oid);
+            vectorStore.deleteByMetadata(collectionOf(KW_COLLECTION_SUFFIX), "oid", oid);
+            log.info("查询向量缓存清理（工作空间删除）: oid={}", oid);
         } catch (Exception e) {
-            log.info("SQL 向量缓存清理失败（工作空间删除，忽略）: {}", e.getMessage());
+            log.info("查询向量缓存清理失败（工作空间删除，忽略）: {}", e.getMessage());
         }
     }
 
@@ -187,12 +214,24 @@ public class SqlVectorCacheService {
             cal.add(java.util.Calendar.DAY_OF_YEAR, -(retainDays + 1));
             int removed = 0;
             // 最多回溯 365 天，避免极端情况下死循环；每天一个桶，量很小
+            // 集合不存在时 deleteByMetadata 会报 400（PointsSelector 格式），先判空跳过
+            boolean hasSql = vectorStore.collectionDimension(collection()) != null;
+            boolean hasKw = vectorStore.collectionDimension(collectionOf(KW_COLLECTION_SUFFIX)) != null;
+            if (!hasSql && !hasKw) {
+                return true;
+            }
             for (int i = 0; i < 365; i++) {
-                vectorStore.deleteByMetadata(collection(), "dayBucket", fmt.format(cal.getTime()));
+                String day = fmt.format(cal.getTime());
+                if (hasSql) {
+                    vectorStore.deleteByMetadata(collection(), "dayBucket", day);
+                }
+                if (hasKw) {
+                    vectorStore.deleteByMetadata(collectionOf(KW_COLLECTION_SUFFIX), "dayBucket", day);
+                }
                 removed++;
                 cal.add(java.util.Calendar.DAY_OF_YEAR, -1);
             }
-            log.info("SQL 向量缓存过期清理完成（扫描 {} 个日桶，保留 {} 天）", removed, retainDays);
+            log.info("查询向量缓存过期清理完成（SQL+关键词，扫描 {} 个日桶，保留 {} 天）", removed, retainDays);
             return true;
         } catch (Exception e) {
             log.info("SQL 向量缓存过期清理失败（忽略）: {}", e.getMessage());
