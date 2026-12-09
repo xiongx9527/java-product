@@ -30,6 +30,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -653,6 +654,63 @@ public class SchemaContextBuilder {
     // ------------------------------------------------------------------
     // 表结构
     // ------------------------------------------------------------------
+
+    /**
+     * SQL 缓存的轻量上下文签名：全量勾选表 + 字段（含列权限）+ 表关系，不按问题召回、不调 embedding。
+     *
+     * <p>用于缓存命中时替代 {@code buildSchemaText(dsId, question, matchText)}：
+     * 后者要跑表级向量召回（embed + Qdrant，约 1.2s），而缓存命中根本不调 LLM，
+     * 那份 schema 提示词完全用不到。签名覆盖全部表结构内容，任何表/字段/权限变更都会改变签名；
+     * 问题维度由 matchText（扩展关键词）在调用方拼接，保证"相似但不同表"不误命中。</p>
+     */
+    public String contextSchemaSignature(long dsId) {
+        StringBuilder sb = new StringBuilder();
+        List<Map<String, Object>> tables = tableRepository.listByDsIdChecked(dsId);
+        // 一次查询读全部字段（避免 N+1：17 张表逐张查要 ~0.8s），按 table_id 分组
+        Map<Long, List<Map<String, Object>>> fieldsByTable = new HashMap<Long, List<Map<String, Object>>>();
+        try {
+            for (Map<String, Object> f : jdbc.queryForList(
+                    "SELECT id, table_id, field_name, field_type, field_comment, custom_comment, checked "
+                            + "FROM core_field WHERE ds_id = ? AND checked = 1 ORDER BY table_id, field_index",
+                    dsId)) {
+                long tid = Rows.lng(f, "table_id", 0L);
+                List<Map<String, Object>> list = fieldsByTable.get(tid);
+                if (list == null) {
+                    list = new ArrayList<Map<String, Object>>();
+                    fieldsByTable.put(tid, list);
+                }
+                list.add(f);
+            }
+        } catch (Exception e) {
+            log.info("轻量签名字段读取失败（退化为仅表级签名）: {}", e.getMessage());
+        }
+        for (Map<String, Object> table : tables) {
+            long tableId = Rows.lng(table, "id", 0L);
+            String tableName = Rows.str(table, "table_name");
+            sb.append("T:").append(tableId).append('|').append(tableName).append('|')
+                    .append(Rows.str(table, "table_comment")).append('|')
+                    .append(Rows.str(table, "custom_comment")).append('\n');
+            Set<String> hidden = hiddenColumnsFor(dsId, tableName);
+            List<Map<String, Object>> fields = fieldsByTable.get(tableId);
+            if (fields == null) {
+                continue;
+            }
+            for (Map<String, Object> field : fields) {
+                String fieldName = Rows.str(field, "field_name");
+                sb.append("F:").append(Rows.lng(field, "id", 0L)).append('|').append(fieldName).append('|')
+                        .append(Rows.str(field, "field_type")).append('|')
+                        .append(Rows.str(field, "field_comment")).append('|')
+                        .append(Rows.str(field, "custom_comment")).append('|')
+                        .append(hidden.contains(fieldName) ? "H" : "V").append('\n');
+            }
+        }
+        try {
+            sb.append("R:").append(datasourceRepository.findTableRelation(dsId));
+        } catch (Exception e) {
+            log.info("轻量签名读取表关系失败（忽略）: {}", e.getMessage());
+        }
+        return sb.toString();
+    }
 
     /** 表结构文本（表注释 + 勾选字段 + 样例行），供 schema 提示词使用；不按问题排序。 */
     public String buildSchemaText(long dsId) {

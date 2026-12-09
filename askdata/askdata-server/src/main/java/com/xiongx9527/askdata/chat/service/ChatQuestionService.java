@@ -222,23 +222,37 @@ public class ChatQuestionService {
     }
 
     /**
-     * 上下文指纹（隔离维度）：除最后一条 user 问题外的全部消息（system/assistant/历史）的 SHA-256。
-     * 覆盖权限/schema/术语/提示词/多轮历史——任一变化则缓存不共享，避免跨上下文串用 SQL。
+     * 轻量上下文指纹：覆盖原基于完整消息的上下文指纹的全部隔离维度，但不构建完整 sqlMessages、
+     * 不跑表级向量召回（省 ~1.2s）。覆盖维度逐项对齐 buildSqlMessages 的全部输入：
+     * <ul>
+     *   <li>数据源类型（动态源标识）→ identity / rules</li>
+     *   <li>全量勾选表结构 + 字段 + 列权限 + 表关系 → schemaText（由 contextSchemaSignature 提供）</li>
+     *   <li>matchText（扩展关键词）→ 问题维度，防止"语义相似但需不同表"的问题误命中</li>
+     *   <li>customPromptText / terminologyText / sqlExamples / historyMessages → 知识增强与多轮上下文</li>
+     *   <li>动态数据源的 tableSqlTemplates / tableRules → schemaExtra</li>
+     * </ul>
+     * 与旧指纹算法不同，旧缓存条目自然失效（无害，下次问数重建）。
      */
-    private String sqlContextHash(List<ModelMessage> messages) {
+    private String lightweightContextHash(Long dsId, com.xiongx9527.askdata.embedded.DynamicDatasource dynamic,
+                                          String matchText, String customPromptText, String terminologyText,
+                                          List<String> sqlExamples, List<ModelMessage> historyMessages) {
         StringBuilder context = new StringBuilder();
-        int lastUser = -1;
-        for (int i = 0; i < messages.size(); i++) {
-            if ("user".equalsIgnoreCase(messages.get(i).role)) {
-                lastUser = i;
-            }
+        if (dynamic != null) {
+            context.append("dyn:").append(dynamic.getType()).append('|').append(dynamic.getName()).append('|')
+                    .append(dynamic.getTableSqlTemplates()).append('|').append(dynamic.getTableRules());
+        } else {
+            context.append("ds:").append(dsId).append('|')
+                    .append(schemaContextBuilder.contextSchemaSignature(dsId == null ? 0L : dsId));
         }
-        for (int i = 0; i < messages.size(); i++) {
-            if (i == lastUser) {
-                continue;
+        context.append("\nmatch:").append(matchText);
+        context.append("\ncustom:").append(customPromptText);
+        context.append("\nterms:").append(terminologyText);
+        context.append("\nexamples:").append(sqlExamples);
+        context.append("\nhistory:");
+        if (historyMessages != null) {
+            for (ModelMessage m : historyMessages) {
+                context.append(m.role).append(':').append(m.content).append('\n');
             }
-            ModelMessage m = messages.get(i);
-            context.append(m.role).append(':').append(m.content).append('\n');
         }
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -467,22 +481,25 @@ public class ChatQuestionService {
                 // 2.3：用扩展关键词驱动表级召回（对齐 SQLBot 用 expanded_keywords 做表匹配），提升同义表述选表命中率
                 String matchText = knowledge.getExpandedKeywords();
                 TokenUsage sqlUsage = new TokenUsage();
-                List<ModelMessage> sqlMessages = dynamic != null
-                        ? schemaContextBuilder.buildSqlMessagesForConf(question, dynamic.getType(),
-                                dynamic.getConf(), knowledge.getTerminologyText(), customPromptText,
-                                historyMessages, matchText, dynamic.getTableSqlTemplates(),
-                                dynamic.getTableRules())
-                        : schemaContextBuilder.buildSqlMessages(question, dsId, knowledge.getTerminologyText(),
-                                customPromptText, knowledge.getSqlExamples(), historyMessages, matchText);
-                // SQL 生成缓存：命中则复用已生成的 SQL（跳过 LLM 2.8s），但下方仍每次执行 SQL 取实时数据。
+                // SQL 生成缓存：先用轻量指纹查缓存（不构建完整 messages、不跑表召回，省 ~1.2s）。
                 // 缓存按 工作空间(oid) + 数据源 + 模型 显式隔离，跨租户/跨库不共享。
                 String datasourceKey = dynamic != null ? "dyn:" + dynamic.getName() : String.valueOf(dsId);
                 String modelId = aiModel == null || aiModel.id == 0L ? "default" : Long.toString(aiModel.id);
-                String contextHash = sqlContextHash(sqlMessages);
+                String contextHash = lightweightContextHash(dsId, dynamic, matchText, customPromptText,
+                        knowledge.getTerminologyText(), knowledge.getSqlExamples(), historyMessages);
                 SqlJsonResult sqlJson = cachedSql(oid, datasourceKey, modelId, contextHash, question);
                 boolean sqlCacheHit = sqlJson != null;
                 String sqlText = sqlJson == null ? null : sqlJson.sql;
+                // 缓存命中时无需构建消息（含表召回）；仅未命中才构建完整 messages 走 LLM。
+                List<ModelMessage> sqlMessages = null;
                 if (sqlJson == null) {
+                    sqlMessages = dynamic != null
+                            ? schemaContextBuilder.buildSqlMessagesForConf(question, dynamic.getType(),
+                                    dynamic.getConf(), knowledge.getTerminologyText(), customPromptText,
+                                    historyMessages, matchText, dynamic.getTableSqlTemplates(),
+                                    dynamic.getTableRules())
+                            : schemaContextBuilder.buildSqlMessages(question, dsId, knowledge.getTerminologyText(),
+                                    customPromptText, knowledge.getSqlExamples(), historyMessages, matchText);
                     sqlText = generateText(writer, oid, aiModel, sqlMessages, "sql-result", totalTokens, sqlUsage);
                     // 框架优先：委派 fw-plus-ai-askdata 的 SQL 精炼（抽取 + 本地校验 + 修复轮），
                     // 复用框架通用 SQL 引擎；无可用模型 / 框架不可用时回退产品原生 ①号解析 + 修复轮。
@@ -1256,11 +1273,13 @@ public class ChatQuestionService {
     /** 构造 GENERATE_SQL 日志的 message（完整 model messages + 本轮模型输出），供 priorContextMessages 回读。 */
     private Map<String, Object> sqlLogMessage(List<ModelMessage> messages, String answer) {
         List<Map<String, String>> arr = new ArrayList<>();
+        if (messages != null) {
         for (ModelMessage m : messages) {
             Map<String, String> o = new LinkedHashMap<>();
             o.put("role", m.role);
             o.put("content", m.content);
             arr.add(o);
+        }
         }
         Map<String, String> ans = new LinkedHashMap<>();
         ans.put("role", "assistant");
