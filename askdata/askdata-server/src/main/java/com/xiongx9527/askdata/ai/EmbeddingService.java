@@ -70,6 +70,21 @@ public class EmbeddingService {
     private final java.util.Map<String, Integer> ensuredDimensions = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
+     * 短时向量缓存：一次问数内同一文本会被 embed 多次（关键词缓存/表召回/SQL 缓存各一次），
+     * 这里做请求级复用，3 次远程调用变 1 次。TTL 10s 足够覆盖单次问数，上限 200 条防膨胀。
+     */
+    private static final long EMBED_CACHE_TTL_MS = 10_000L;
+    private static final int EMBED_CACHE_MAX = 200;
+    private final java.util.LinkedHashMap<String, double[]> embedCache =
+            new java.util.LinkedHashMap<String, double[]>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, double[]> eldest) {
+                    return size() > EMBED_CACHE_MAX;
+                }
+            };
+    private final java.util.Map<String, Long> embedCacheTimes = new java.util.HashMap<String, Long>();
+
+    /**
      * 维度不一致的集合（collection → 期望维度）。
      *
      * <p>记录后同一维度不再反复打后端：一次维度误配会让每次写入都失败，回填上千张表时
@@ -237,8 +252,31 @@ public class EmbeddingService {
         if (text == null || text.trim().isEmpty()) {
             return null;
         }
+        // key 带模型 id：切换 embedding 模型（维度可能不同）时旧向量不复用
+        Optional<ModelRef> active = modelRouter.embeddingModel();
+        String modelTag = active.isPresent() ? Long.toString(active.get().id) : "none";
+        String key = modelTag + "|" + text.trim();
+        // 短时复用：一次问数内同一文本多次 embed 只走一次远程
+        synchronized (embedCache) {
+            double[] cached = embedCache.get(key);
+            Long at = embedCacheTimes.get(key);
+            if (cached != null && at != null && System.currentTimeMillis() - at < EMBED_CACHE_TTL_MS) {
+                return cached;
+            }
+            if (cached != null) {
+                embedCache.remove(key);
+                embedCacheTimes.remove(key);
+            }
+        }
         List<double[]> vectors = embedRemote(Collections.singletonList(text));
-        return vectors == null || vectors.isEmpty() ? null : vectors.get(0);
+        double[] vector = vectors == null || vectors.isEmpty() ? null : vectors.get(0);
+        if (vector != null) {
+            synchronized (embedCache) {
+                embedCache.put(key, vector);
+                embedCacheTimes.put(key, System.currentTimeMillis());
+            }
+        }
+        return vector;
     }
 
     /** 批量文本向量（只用在线向量模型；不可用返回 null，由调用方按降级路径处理）。 */
@@ -615,6 +653,75 @@ public class EmbeddingService {
         } catch (Exception e) {
             log.warn("向量召回失败 {}（降级为空）: {}", table, e.getMessage());
             return new ArrayList<>();
+        }
+        hits.sort((a, b) -> Double.compare(
+                ((Number) b.get("similarity")).doubleValue(), ((Number) a.get("similarity")).doubleValue()));
+        return hits.size() > topCount ? new ArrayList<>(hits.subList(0, topCount)) : hits;
+    }
+
+    /**
+     * 批量 query 向量召回（术语多关键词场景）：一次 embedAll 算全部 query 向量，
+     * 再逐个做 ANN 检索并合并去重，避免「每个关键词各 embed 一次」的多次远程调用。
+     */
+    public List<java.util.Map<String, Object>> recallByVectorMulti(String table,
+                                                                   List<java.util.Map<String, Object>> candidates,
+                                                                   List<String> queries, double threshold, int topCount) {
+        List<java.util.Map<String, Object>> result = new ArrayList<>();
+        if (candidates == null || candidates.isEmpty() || queries == null || queries.isEmpty()) {
+            return result;
+        }
+        if (vectorStore == null) {
+            return result;
+        }
+        List<double[]> vectors = embedAll(queries);
+        if (vectors == null || vectors.isEmpty()) {
+            return result;
+        }
+        java.util.Map<Long, java.util.Map<String, Object>> byId = new java.util.HashMap<>(candidates.size() * 2);
+        List<Long> candidateIds = new ArrayList<>(candidates.size());
+        for (java.util.Map<String, Object> candidate : candidates) {
+            long id = com.xiongx9527.askdata.common.util.Rows.lng(candidate, "id", 0L);
+            byId.putIfAbsent(id, candidate);
+            if (!candidateIds.contains(id)) {
+                candidateIds.add(id);
+            }
+        }
+        java.util.Set<Long> seen = new java.util.LinkedHashSet<>();
+        List<java.util.Map<String, Object>> hits = new ArrayList<>();
+        java.util.Set<String> candidateIdSet = candidateIds.stream()
+                .map(String::valueOf).collect(java.util.stream.Collectors.toSet());
+        for (int qi = 0; qi < queries.size() && qi < vectors.size(); qi++) {
+            double[] qv = vectors.get(qi);
+            if (qv == null) {
+                continue;
+            }
+            try {
+                VectorSearchResult search = vectorStore.search(VectorSearchRequest.builder()
+                        .collection(collectionFor(table))
+                        .vector(qv)
+                        .topK(topCount)
+                        .candidateIds(candidateIdSet)
+                        .build());
+                if (search == null) {
+                    continue;
+                }
+                for (ScoredDocument hit : search.getHits()) {
+                    long id = Long.parseLong(hit.getDocument().getId());
+                    if (hit.getScore() <= threshold || seen.contains(id)) {
+                        continue;
+                    }
+                    java.util.Map<String, Object> row = byId.get(id);
+                    if (row == null) {
+                        continue;
+                    }
+                    seen.add(id);
+                    java.util.Map<String, Object> out = new java.util.LinkedHashMap<>(row);
+                    out.put("similarity", hit.getScore());
+                    hits.add(out);
+                }
+            } catch (Exception e) {
+                log.warn("批量向量召回失败 {}（跳过该 query）: {}", table, e.getMessage());
+            }
         }
         hits.sort((a, b) -> Double.compare(
                 ((Number) b.get("similarity")).doubleValue(), ((Number) a.get("similarity")).doubleValue()));

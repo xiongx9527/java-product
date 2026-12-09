@@ -143,16 +143,18 @@ public class TerminologyRecallService {
             parts.add(sentence);
         }
         List<Long> result = new ArrayList<>();
+        // 词法召回：逐个 part（纯 DB，无远程调用）
         for (String part : parts) {
             for (Long id : lexicalRecall(part, oid, datasource, advancedApp)) {
                 if (!result.contains(id)) {
                     result.add(id);
                 }
             }
-            for (Long id : vectorRecall(part, oid, datasource, advancedApp)) {
-                if (!result.contains(id)) {
-                    result.add(id);
-                }
+        }
+        // 向量召回：批量 embed 全部 part 一次调用（此前每个 part 各 embed 一次，N 个关键词 = N 次远程）
+        for (Long id : vectorRecallMulti(parts, oid, datasource, advancedApp)) {
+            if (!result.contains(id)) {
+                result.add(id);
             }
         }
         return result;
@@ -219,6 +221,33 @@ public class TerminologyRecallService {
             }
         } catch (Exception e) {
             log.info("术语向量召回失败（降级为词法）: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    /** 批量向量召回：多个关键词一次 embedAll + ANN，替代逐词 embed。 */
+    private List<Long> vectorRecallMulti(List<String> parts, long oid, Long datasource, Long advancedApp) {
+        List<Long> result = new ArrayList<>();
+        try {
+            StringBuilder sql = new StringBuilder(
+                    "SELECT t.id FROM terminology t WHERE t.oid = ? AND t.enabled = TRUE");
+            List<Object> args = new ArrayList<>();
+            args.add(oid);
+            appendScope(sql, args, datasource, advancedApp);
+            List<Map<String, Object>> candidates = jdbc.queryForList(sql.toString(), args.toArray());
+            if (candidates.isEmpty()) {
+                return result;
+            }
+            EmbeddingConfig cfg = loadConfig();
+            if (!cfg.isEnabled()) {
+                return result;
+            }
+            for (Map<String, Object> hit : embeddingService.recallByVectorMulti("terminology", candidates,
+                    parts, cfg.getTerminologySimilarity(), cfg.getTerminologyTopCount())) {
+                result.add(Rows.lng(hit, "id", 0L));
+            }
+        } catch (Exception e) {
+            log.info("术语批量向量召回失败（降级为词法）: {}", e.getMessage());
         }
         return result;
     }
