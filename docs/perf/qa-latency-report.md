@@ -19,7 +19,15 @@
 | 未命中（全新问题） | 每个班平均有多少名学生 | 7.33s | 完整链路 |
 | 未命中（全新问题） | 列出所有老师的姓名和科目 | 4.62s | 完整链路 |
 
-结论：**缓存命中稳定 1.4-2.1s；未命中 4.6-7.3s**。冷启动首次或 embedding 服务波动时会出现 5-11s 的偶发高值。
+轻量指纹优化后（2026-12-09 12:57，启动回填完成、服务预热）：
+
+| 场景 | 问题 | 耗时 | 缓存状态 |
+|---|---|---|---|
+| 缓存命中（完全相同） | 统计各年级的班级数 | **1.26s / 1.92s** | 双命中（相似度 1.000），SQL md5 一致 |
+| 缓存命中（相似表述） | 统计各年级班级数量 | **1.94s** | 双命中（相似度 0.997） |
+| 未命中（全新问题） | 列出所有老师的姓名和科目 | 6.49s | 完整链路 |
+
+结论：**缓存命中稳定 1.2-2.0s；未命中 4.6-7.3s**。冷启动首次或 embedding 服务波动时会出现 5-30s 的偶发高值（启动期 17 张表向量回填占用 embedding 服务时，单次 embed 从 0.4s 涨到 3-9s）。
 
 ## 二、优化前基线（历史实测）
 
@@ -44,31 +52,32 @@
 | embed 短时缓存（10s TTL / 200 LRU） + 术语批量召回 | `b417c89` | 3 个关键词 3 次远程 embed → 1 次 |
 | 框架 Qdrant `deleteByMetadata` 包 `must` | `7dd1c7068` | 定时清理从 730 次 400 → 0 |
 | 框架 akali `StringRedisTemplate` 隔离 | `002039aa4` | 修复产品启动 Bean 冲突 |
+| 轻量上下文指纹（缓存命中跳过表召回） | `056d654` | 查缓存不再构建完整 messages；schema 用批量内容签名 + matchText |
 
-综合效果：缓存命中从 11-32s 降到 **1.4-2.1s**（约 10-15 倍）。
+综合效果：缓存命中从 11-32s 降到 **1.2-2.0s**（约 10-15 倍）。
 
-## 四、剩余瓶颈与进一步优化方向
+## 四、轻量指纹的维度核对
 
-压测日志显示缓存命中请求内部仍有约 **1.2-1.4s** 消耗在 `buildSqlMessages` → `buildSchemaText`（表召回），但它**只用于计算 `contextHash` 查缓存**——缓存命中时根本不调 LLM，schema 提示词完全没用到。
+实现前逐项核对 `buildSqlMessages` 的全部输入（即 `sqlContextHash` 排除当前问题后覆盖的内容），确认轻量签名等价：
 
-### 可优化点：轻量 contextHash
+| 原 messages 组成 | 轻量指纹对应维度 | 来源 |
+|---|---|---|
+| `system` identity / `user` rules | 数据源类型 / 动态源标识 | `dsId` / `dynamic.getType()` |
+| `user` schema（表结构 + 列权限 + 外键） | 全量勾选表 + 字段 + 列权限 + 表关系内容签名 | `contextSchemaSignature(dsId)`（2 次批量查询，避免 N+1） |
+| 问题相关的 TOP-N 选表 | `matchText`（扩展关键词） | `knowledge.getExpandedKeywords()` |
+| `user` custom_prompt | `customPromptText` | 调用点现成变量 |
+| `user` terminologies | `terminologyText` | `knowledge` 现成变量 |
+| `user` sql 样例 | `sqlExamples` | `knowledge` 现成变量 |
+| 多轮历史 | `historyMessages` | 调用点现成变量 |
+| 动态源 schemaExtra | `tableSqlTemplates` / `tableRules` | `dynamic` 现成变量 |
 
-现状（鸡生蛋问题）：
+`schemaContextSignature` 覆盖全部表结构内容（表名/注释/字段名/类型/注释/列权限/表关系），任一变更都会改变签名；`matchText` 保留问题维度，防止"语义相似但需要不同表"的问题误命中。单测验证表注释、字段注释、新增字段、新增表均触发签名变化。
 
-```
-查缓存需要 contextHash → contextHash 来自完整 sqlMessages → buildSqlMessages 必须跑表召回（1.2s）
-```
+注：指纹算法与旧版不同，升级后旧缓存条目自然失效（无害，下次问数重建）。
 
-方案：用"上下文版本号"替代完整 messages 哈希作为上下文指纹：
+## 五、剩余瓶颈与进一步优化方向
 
-- `core_table` / `core_field` 的 `MAX(update_time)` + 勾选表 ID 列表哈希（schema 版本）
-- 术语 / SQL 示例表的 `MAX(update_time)`（知识版本）
-- `customPromptText` + `historyMessages` 文本哈希
-- 用户权限标识（列权限影响 schema）
-
-收益：缓存命中时跳过表召回，预计 **1.4-2.1s → 0.5-0.8s**。
-
-风险：指纹必须覆盖所有影响 SQL 生成的上下文维度，漏掉某个会导致"上下文已变但仍命中旧 SQL"。需要逐项核对 `buildSqlMessages` 的输入，并在配置变更处主动失效缓存。
+预热后缓存命中仍约 1.2-2.0s，剩余开销来自关键词缓存查询与 SQL 缓存查询各一次 `embed(question)`、知识准备、DB 记录与 SSE 推送，已无单次大瓶颈。
 
 ### 其他方向
 
@@ -77,7 +86,7 @@
 3. **缓存预热**：对高频固定问题预生成 SQL 与实体，避免首次问数走完整链路。
 4. **未命中链路并行化**：术语召回（DB + 批量 embed）与表召回（embed + Qdrant）互不依赖，可并行；但 `matchText` 是表召回输入，需接受用原始问题做表召回的精度损失。
 
-## 五、测量方法备注
+## 六、测量方法备注
 
 - 耗时取客户端 `time.time()` 差值，含 HTTP 往返与 SSE 帧推送。
 - 服务端 `/mcp/sse` 长连接日志（95-110s）是连接保持，不是请求耗时，不计入统计。
