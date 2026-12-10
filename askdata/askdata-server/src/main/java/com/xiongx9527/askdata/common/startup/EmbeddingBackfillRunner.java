@@ -54,6 +54,18 @@ public class EmbeddingBackfillRunner {
     /** 回填开关（{@code askdata.embedding.backfill-enabled}，缺省开启）。 */
     private final boolean enabled;
 
+    /** 启动后延迟多久再回填：给首轮在线问数让出 embedding 服务（毫秒，缺省 15s）。 */
+    @Value("${askdata.embedding.backfill-delay-ms:60000}")
+    private long backfillDelayMs = 60000L;
+
+    /** 每条 embed 后的节流间隔：让在线请求能插入 embedding 服务（毫秒，缺省 200）。 */
+    @Value("${askdata.embedding.backfill-throttle-ms:500}")
+    private long backfillThrottleMs = 500L;
+
+    /** 在线请求标记：回填逐条 embed 前检查，有活跃请求则暂停避让。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.xiongx9527.askdata.common.util.OnlineRequestTracker onlineRequestTracker;
+
     public EmbeddingBackfillRunner(EmbeddingService embeddingService,
                                    TerminologyRecallService terminologyRecallService,
                                    TrainingRecallService trainingRecallService,
@@ -87,20 +99,31 @@ public class EmbeddingBackfillRunner {
                     + "（向量召回降级为词法，问数主链路不受影响）");
             return;
         }
-        if (!singleWorkerGuard.tryAcquire(SingleWorkerGuard.EMBEDDING_BACKFILL_KEY)) {
-            log.info("本次启动未获得单 worker 守卫，跳过向量回填（不重试）");
-            return;
-        }
-        log.info("启动期向量回填开始：在线向量库（集合前缀 '{}'）",
-                embeddingService.vectorStoreCollectionPrefix());
-        try {
-            backfillTerminology();
-            backfillTraining();
-            backfillTables();
-            backfillDatasources();
-        } catch (Exception e) {
-            log.warn("启动期向量回填异常（不影响问数主链路）: {}", e.getMessage());
-        }
+        // 后台延迟执行：启动后首轮问数优先使用 embedding 服务，避免回填抢占导致首问 30s+。
+        Thread worker = new Thread(() -> {
+            try {
+                Thread.sleep(Math.max(0L, backfillDelayMs));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (!singleWorkerGuard.tryAcquire(SingleWorkerGuard.EMBEDDING_BACKFILL_KEY)) {
+                log.info("本次启动未获得单 worker 守卫，跳过向量回填（不重试）");
+                return;
+            }
+            log.info("启动期向量回填开始（后台延迟 {}ms）：在线向量库（集合前缀 '{}'）",
+                    backfillDelayMs, embeddingService.vectorStoreCollectionPrefix());
+            try {
+                backfillTerminology();
+                backfillTraining();
+                backfillTables();
+                backfillDatasources();
+            } catch (Exception e) {
+                log.warn("启动期向量回填异常（不影响问数主链路）: {}", e.getMessage());
+            }
+        }, "askdata-embedding-backfill");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     /** 释放守卫（应用关闭时）。 */
@@ -239,6 +262,7 @@ public class EmbeddingBackfillRunner {
                     count++;
                     notifyProgress(onProgress, 1);
                 }
+                throttle();
             }
             if (count > 0) {
                 log.info("表向量回填完成：{} 条", count);
@@ -276,6 +300,7 @@ public class EmbeddingBackfillRunner {
                 datasourceEmbeddingService.saveEmbedding(id);
                 count++;
                 notifyProgress(onProgress, 1);
+                throttle();
             }
             if (count > 0) {
                 log.info("数据源向量回填完成：{} 条", count);
@@ -290,6 +315,33 @@ public class EmbeddingBackfillRunner {
     // ------------------------------------------------------------------
     // 内部
     // ------------------------------------------------------------------
+
+    /**
+     * 逐条节流 + 在线避让：有活跃问数请求时暂停回填（最多 60s 防永久阻塞），
+     * 否则按固定间隔让出 embedding 服务。根治回填独占导致问数变慢的问题。
+     */
+    private void throttle() {
+        if (onlineRequestTracker != null) {
+            int waited = 0;
+            while (onlineRequestTracker.activeWithin(8000L) && waited < 60000) {
+                try {
+                    Thread.sleep(500L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                waited += 500;
+            }
+        }
+        if (backfillThrottleMs <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(backfillThrottleMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
 
     /** 表文档（与 SQLBot {@code save_table_embedding} 同构）。 */
     private String tableDoc(long tableId) {

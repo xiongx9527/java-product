@@ -793,7 +793,14 @@ public class ChatQuestionService {
      * <p>数据与图表从本次记录落库内容读取，保证响应与后续 Web 端读取一致；
      * 管线内的业务错误以 {@code success=false} 返回，由 HTTP 兼容层映射为 500。</p>
      */
+    /** 在线请求标记（回填避让）；测试直接 new 时为 null，不影响可用性。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.xiongx9527.askdata.common.util.OnlineRequestTracker onlineRequestTracker;
+
     public Map<String, Object> ask(Map<String, Object> body) throws IOException {
+        if (onlineRequestTracker != null) {
+            onlineRequestTracker.mark();
+        }
         List<Map<String, Object>> frames = new ArrayList<>();
         try (FrameWriter writer = FrameWriter.capturing(objectMapper, frames::add)) {
             streamQuestion(body, writer);
