@@ -275,14 +275,17 @@ public class ChatQuestionService {
             return null;
         }
         String model = modelId == null || modelId.isEmpty() ? "default" : modelId;
-        String cached = sqlVectorCacheService.find(oid, datasourceKey, model, contextHash, question,
-                chatDouble("chat.sql_cache_similarity", 0.85D), 0L);
-        if (cached == null || cached.isEmpty()) {
+        com.xiongx9527.askdata.chat.service.SqlVectorCacheService.SqlCacheRecord cached =
+                sqlVectorCacheService.findSql(oid, datasourceKey, model, contextHash, question,
+                        chatDouble("chat.sql_cache_similarity", 0.85D), 0L);
+        if (cached == null || cached.sql == null || cached.sql.isEmpty()) {
             return null;
         }
         SqlJsonResult hit = new SqlJsonResult();
         hit.success = true;
-        hit.sql = cached;
+        hit.sql = cached.sql;
+        hit.brief = cached.brief;
+        hit.chartType = cached.chartType;
         return hit;
     }
 
@@ -294,7 +297,8 @@ public class ChatQuestionService {
             return;
         }
         String model = modelId == null || modelId.isEmpty() ? "default" : modelId;
-        sqlVectorCacheService.save(oid, datasourceKey, model, contextHash, question, result.sql);
+        sqlVectorCacheService.saveSql(oid, datasourceKey, model, contextHash, question,
+                result.sql, result.brief, result.chartType);
     }
 
     // ==================================================================
@@ -646,6 +650,8 @@ public class ChatQuestionService {
                     SqlJsonResult toCache = new SqlJsonResult();
                     toCache.success = true;
                     toCache.sql = sql;
+                    toCache.brief = sqlJson.brief;
+                    toCache.chartType = sqlJson.chartType;
                     cacheSql(oid, datasourceKey, modelId, contextHash, question, toCache);
                 }
                 // A14：动态 SQL 构建完成（含动态数据源模板/行规则/表范围替换、只读校验）

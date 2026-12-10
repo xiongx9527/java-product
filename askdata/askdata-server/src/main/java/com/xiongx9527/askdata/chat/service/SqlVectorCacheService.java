@@ -80,6 +80,18 @@ public class SqlVectorCacheService {
      */
     public String findValue(String collectionSuffix, long oid, String dsKey, String modelId, String ctxHash,
                             String question, double threshold, long ttlMs, String valueKey) {
+        Map<String, String> values = findValues(collectionSuffix, oid, dsKey, modelId, ctxHash,
+                question, threshold, ttlMs, valueKey);
+        return values == null ? null : values.get(valueKey);
+    }
+
+    /**
+     * 通用查询向量缓存查询（多值版）：返回命中的全部 valueKey → 值。
+     * SQL 缓存用它一次取回 sql / brief / chartType，避免附加产物在命中时丢失。
+     */
+    public Map<String, String> findValues(String collectionSuffix, long oid, String dsKey, String modelId,
+                                          String ctxHash, String question, double threshold, long ttlMs,
+                                          String... valueKeys) {
         if (vectorStore == null || embeddingService == null || question == null || question.trim().isEmpty()) {
             return null;
         }
@@ -110,11 +122,22 @@ public class SqlVectorCacheService {
                 return null;
             }
             Map<String, Object> meta = hit.getDocument() == null ? null : hit.getDocument().getMetadata();
-            String value = meta == null ? null : (String) meta.get(valueKey);
-            if (value != null && !value.isEmpty()) {
-                log.info("查询向量缓存命中（{}，相似度 {}）: {}", valueKey,
-                        String.format("%.3f", hit.getScore()), meta.get("question"));
-                return value;
+            if (meta != null && valueKeys != null && valueKeys.length > 0) {
+                Map<String, String> values = new HashMap<String, String>();
+                boolean any = false;
+                for (String key : valueKeys) {
+                    Object v = meta.get(key);
+                    if (v != null && !String.valueOf(v).isEmpty()) {
+                        values.put(key, String.valueOf(v));
+                        any = true;
+                    }
+                }
+                if (any) {
+                    log.info("查询向量缓存命中（{}，相似度 {}）: {}",
+                            java.util.Arrays.toString(valueKeys),
+                            String.format("%.3f", hit.getScore()), meta.get("question"));
+                    return values;
+                }
             }
         } catch (Exception e) {
             log.info("查询向量缓存查询失败（忽略，走 LLM）: {}", e.getMessage());
@@ -125,8 +148,19 @@ public class SqlVectorCacheService {
     /** 通用查询向量缓存回填（与 findValue 配套）。 */
     public void saveValue(String collectionSuffix, long oid, String dsKey, String modelId, String ctxHash,
                           String question, String value, String valueKey) {
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        Map<String, String> values = new HashMap<String, String>();
+        values.put(valueKey, value);
+        saveValues(collectionSuffix, oid, dsKey, modelId, ctxHash, question, values);
+    }
+
+    /** 通用查询向量缓存回填（多值版）：把多个 valueKey → 值一起写入 payload。 */
+    public void saveValues(String collectionSuffix, long oid, String dsKey, String modelId, String ctxHash,
+                           String question, Map<String, String> values) {
         if (vectorStore == null || embeddingService == null || question == null || question.trim().isEmpty()
-                || value == null || value.isEmpty()) {
+                || values == null || values.isEmpty()) {
             return;
         }
         try {
@@ -141,7 +175,11 @@ public class SqlVectorCacheService {
             metadata.put("ctxHash", ctxHash == null ? "" : ctxHash);
             metadata.put("embedTag", embeddingService.embeddingFingerprint());
             metadata.put("question", question);
-            metadata.put(valueKey, value);
+            for (Map.Entry<String, String> e : values.entrySet()) {
+                if (e.getValue() != null && !e.getValue().isEmpty()) {
+                    metadata.put(e.getKey(), e.getValue());
+                }
+            }
             long now = System.currentTimeMillis();
             metadata.put("createdAt", now);
             metadata.put("dayBucket", new java.text.SimpleDateFormat("yyyy-MM-dd")
@@ -162,20 +200,60 @@ public class SqlVectorCacheService {
         }
     }
 
-    /**
-     * 查缓存：按问题向量最近邻检索，过滤工作空间/数据源/模型/上下文/TTL，
-     * 且相似度 ≥ threshold。命中返回 SQL，否则 null。
-     */
-    public String find(long oid, String datasourceKey, String modelId, String contextHash,
-                       String question, double threshold, long ttlMs) {
-        return findValue(COLLECTION_SUFFIX, oid, datasourceKey, modelId, contextHash,
-                question, threshold, ttlMs, "sql");
+    /** SQL 缓存条目：SQL 本体 + 生成的附加产物（brief / chartType）。 */
+    public static final class SqlCacheRecord {
+        public final String sql;
+        public final String brief;
+        public final String chartType;
+
+        public SqlCacheRecord(String sql, String brief, String chartType) {
+            this.sql = sql;
+            this.brief = brief;
+            this.chartType = chartType;
+        }
     }
 
-    /** 回填：把问题向量 + 生成的 SQL upsert 到向量库。 */
+    /**
+     * 查缓存：按问题向量最近邻检索，过滤工作空间/数据源/模型/上下文/TTL，
+     * 且相似度 ≥ threshold。一次取回 sql / brief / chartType，避免命中时附加产物丢失。
+     */
+    public SqlCacheRecord findSql(long oid, String datasourceKey, String modelId, String contextHash,
+                                  String question, double threshold, long ttlMs) {
+        Map<String, String> values = findValues(COLLECTION_SUFFIX, oid, datasourceKey, modelId, contextHash,
+                question, threshold, ttlMs, "sql", "brief", "chartType");
+        if (values == null) {
+            return null;
+        }
+        String sql = values.get("sql");
+        return sql == null || sql.isEmpty() ? null
+                : new SqlCacheRecord(sql, values.get("brief"), values.get("chartType"));
+    }
+
+    /** 回填：把问题向量 + SQL 及其附加产物 upsert 到向量库。 */
+    public void saveSql(long oid, String datasourceKey, String modelId, String contextHash,
+                        String question, String sql, String brief, String chartType) {
+        Map<String, String> values = new HashMap<String, String>();
+        values.put("sql", sql);
+        if (brief != null && !brief.isEmpty()) {
+            values.put("brief", brief);
+        }
+        if (chartType != null && !chartType.isEmpty()) {
+            values.put("chartType", chartType);
+        }
+        saveValues(COLLECTION_SUFFIX, oid, datasourceKey, modelId, contextHash, question, values);
+    }
+
+    /** 兼容旧调用：仅 SQL。 */
+    public String find(long oid, String datasourceKey, String modelId, String contextHash,
+                       String question, double threshold, long ttlMs) {
+        SqlCacheRecord r = findSql(oid, datasourceKey, modelId, contextHash, question, threshold, ttlMs);
+        return r == null ? null : r.sql;
+    }
+
+    /** 兼容旧调用：仅 SQL。 */
     public void save(long oid, String datasourceKey, String modelId, String contextHash,
                      String question, String sql) {
-        saveValue(COLLECTION_SUFFIX, oid, datasourceKey, modelId, contextHash, question, sql, "sql");
+        saveSql(oid, datasourceKey, modelId, contextHash, question, sql, null, null);
     }
 
     /** 工作空间删除时清理该空间的全部 SQL 缓存条目（oid 等值删除，下推到 Qdrant）。 */
