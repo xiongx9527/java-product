@@ -66,6 +66,10 @@ public class EmbeddingBackfillRunner {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.xiongx9527.askdata.common.util.OnlineRequestTracker onlineRequestTracker;
 
+    /** 向量任务协调器：与手动重建互斥，避免两者并发回填。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.xiongx9527.askdata.common.lock.EmbeddingJobCoordinator jobCoordinator;
+
     public EmbeddingBackfillRunner(EmbeddingService embeddingService,
                                    TerminologyRecallService terminologyRecallService,
                                    TrainingRecallService trainingRecallService,
@@ -107,19 +111,34 @@ public class EmbeddingBackfillRunner {
                 Thread.currentThread().interrupt();
                 return;
             }
+            // 与手动重建互斥：手动重建在跑则跳过；登记 active 后手动重建可请求接管让位。
+            if (jobCoordinator != null && !jobCoordinator.tryBeginStartupBackfill()) {
+                log.info("手动重建进行中或已有回填在执行，跳过启动期向量回填");
+                return;
+            }
             if (!singleWorkerGuard.tryAcquire(SingleWorkerGuard.EMBEDDING_BACKFILL_KEY)) {
                 log.info("本次启动未获得单 worker 守卫，跳过向量回填（不重试）");
+                if (jobCoordinator != null) {
+                    jobCoordinator.endStartupBackfill();
+                }
                 return;
             }
             log.info("启动期向量回填开始（后台延迟 {}ms）：在线向量库（集合前缀 '{}'）",
                     backfillDelayMs, embeddingService.vectorStoreCollectionPrefix());
             try {
                 backfillTerminology();
+                if (yieldIfTakeover()) return;
                 backfillTraining();
-                backfillTables();
-                backfillDatasources();
+                if (yieldIfTakeover()) return;
+                backfillTables(null, () -> jobCoordinator != null && jobCoordinator.isTakeoverRequested(), null);
+                if (yieldIfTakeover()) return;
+                backfillDatasources(null, () -> jobCoordinator != null && jobCoordinator.isTakeoverRequested(), null);
             } catch (Exception e) {
                 log.warn("启动期向量回填异常（不影响问数主链路）: {}", e.getMessage());
+            } finally {
+                if (jobCoordinator != null) {
+                    jobCoordinator.endStartupBackfill();
+                }
             }
         }, "askdata-embedding-backfill");
         worker.setDaemon(true);
@@ -316,6 +335,15 @@ public class EmbeddingBackfillRunner {
     // 内部
     // ------------------------------------------------------------------
 
+    /** 步骤间隙检查手动重建接管请求；返回 true 表示应让位、结束本次回填。 */
+    private boolean yieldIfTakeover() {
+        if (jobCoordinator != null && jobCoordinator.isTakeoverRequested()) {
+            log.info("启动期向量回填让位于手动重建，提前结束");
+            return true;
+        }
+        return false;
+    }
+
     /**
      * 逐条节流 + 在线避让：有活跃问数请求时暂停回填（最多 60s 防永久阻塞），
      * 否则按固定间隔让出 embedding 服务。根治回填独占导致问数变慢的问题。
@@ -323,7 +351,10 @@ public class EmbeddingBackfillRunner {
     private void throttle() {
         if (onlineRequestTracker != null) {
             int waited = 0;
-            while (onlineRequestTracker.activeWithin(8000L) && waited < 60000) {
+            // 在线请求活跃时暂停；手动重建请求接管则立即退出避让、尽快让位
+            while (waited < 60000
+                    && onlineRequestTracker.activeWithin(8000L)
+                    && !(jobCoordinator != null && jobCoordinator.isTakeoverRequested())) {
                 try {
                     Thread.sleep(500L);
                 } catch (InterruptedException e) {

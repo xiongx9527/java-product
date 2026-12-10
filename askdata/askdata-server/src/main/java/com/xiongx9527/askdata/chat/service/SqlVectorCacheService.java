@@ -148,7 +148,14 @@ public class SqlVectorCacheService {
                     .format(new java.util.Date(now)));
             String id = "cache-" + UUID.randomUUID().toString();
             String col = collectionOf(collectionSuffix);
-            vectorStore.ensureCollection(col, vector.length);
+            try {
+                vectorStore.ensureCollection(col, vector.length);
+            } catch (com.xiongx9527.fw.plus.ai.base.store.vector.VectorStorePort.DimensionMismatchException dme) {
+                // 换 embedding 模型但未全量重建：旧集合维度不符，drop 后重建（缓存可自愈，不影响问数）
+                log.info("查询向量缓存维度不符（模型已切换），重建集合: {} - {}", col, dme.getMessage());
+                vectorStore.dropCollection(col);
+                vectorStore.ensureCollection(col, vector.length);
+            }
             vectorStore.upsert(col, id, vector, metadata);
         } catch (Exception e) {
             log.info("查询向量缓存写入失败（忽略）: {}", e.getMessage());

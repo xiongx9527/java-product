@@ -88,6 +88,14 @@ public class EmbeddingIndexService implements ApplicationRunner {
         this.embeddingService = embeddingService;
     }
 
+    /** Spring 装配：向量任务协调器，重建时请求启动回填让位（直接构造的单测可缺省）。 */
+    private com.xiongx9527.askdata.common.lock.EmbeddingJobCoordinator jobCoordinator;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setJobCoordinator(com.xiongx9527.askdata.common.lock.EmbeddingJobCoordinator c) {
+        this.jobCoordinator = c;
+    }
+
     /** Spring 装配：全量重建时一并清空查询向量缓存（直接构造的单测可缺省）。 */
     private com.xiongx9527.askdata.chat.service.SqlVectorCacheService sqlVectorCacheService;
 
@@ -380,6 +388,11 @@ public class EmbeddingIndexService implements ApplicationRunner {
 
     /** 重建主流程：逐工作空间执行四类重算，单空间失败不中断；支持停止与续做。 */
     private void runRebuild(ModelRef model, String mode, List<Long> scopes, int startIndex, int total, String operator) {
+        // 请求启动期后台回填让位并登记手动重建，避免两者并发跑同一批向量任务。
+        if (jobCoordinator != null) {
+            jobCoordinator.requestTakeover();
+            jobCoordinator.beginManualRebuild();
+        }
         // 注意：手动「一键重新向量」不再复用启动期回填的 SingleWorkerGuard(EMBEDDING_BACKFILL_KEY)。
         // 该守卫带 300s 防抖窗口，回填一旦执行，窗口内所有手动重建都会被静默跳过（「运行中」标记被
         // 立即复位却无任何实际工作），表现为点击无反应。手动重建的单实例互斥已由本类的 running 标记保证，
@@ -453,6 +466,9 @@ public class EmbeddingIndexService implements ApplicationRunner {
             log.warn("向量重建异常终止: {}", e.getMessage());
             stateRepository.markFailed(doneCounter.get(), failedCounter.get(), e.getMessage(), toJson(failedOids));
         } finally {
+            if (jobCoordinator != null) {
+                jobCoordinator.endManualRebuild();
+            }
             cancelRequested.set(false);
             running.set(false);
         }
