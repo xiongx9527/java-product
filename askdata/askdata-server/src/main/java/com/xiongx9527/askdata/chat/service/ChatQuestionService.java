@@ -542,9 +542,6 @@ public class ChatQuestionService {
                     emitError(writer, reason);
                     return;
                 }
-                if (!sqlCacheHit) {
-                    cacheSql(oid, datasourceKey, modelId, contextHash, question, sqlJson);
-                }
                 String sql = sqlJson.sql;
                 String chartType = sqlJson.chartType;
                 String sessionBrief = sqlJson.brief;
@@ -641,6 +638,15 @@ public class ChatQuestionService {
                 if (validation != null) {
                     emitError(writer, validation);
                     return;
+                }
+                // 缓存回填放在校验/修复全部通过之后、权限加固之前：
+                // 1) 用局部 sql（可能已被 SqlGuardrail/regenerateSql 修复），避免缓存坏 SQL；
+                // 2) 不能等权限加固后缓存，否则会把当前用户的行过滤/隐藏列固化进缓存，跨用户污染。
+                if (!sqlCacheHit) {
+                    SqlJsonResult toCache = new SqlJsonResult();
+                    toCache.success = true;
+                    toCache.sql = sql;
+                    cacheSql(oid, datasourceKey, modelId, contextHash, question, toCache);
                 }
                 // A14：动态 SQL 构建完成（含动态数据源模板/行规则/表范围替换、只读校验）
                 logOperation(recordId, oid, uid, OPERATE_GENERATE_DYNAMIC_SQL, sqlStart, 0L, false,

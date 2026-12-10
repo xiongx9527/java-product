@@ -337,9 +337,10 @@ public class ChatKnowledgeService {
         }
         ChatModelRouter.ModelRef model = chat.get();
         String modelId = Long.toString(model.id);
-        // 追问上下文参与隔离：历史不同则实体抽取结果可能不同，不复用缓存
-        String ctxHash = historyText == null || historyText.trim().isEmpty()
-                ? "none" : Integer.toHexString(historyText.hashCode());
+        // 实体抽取的实际输入 = system prompt（随 i18n 语言变化）+ 历史 + 问题。
+        // ctxHash 只放 system + 历史（问题由向量相似度区分），且用 SHA-256 避免 32 位 hashCode 碰撞。
+        String systemPrompt = com.xiongx9527.askdata.common.i18n.I18n.msg("prompt.entity.extraction");
+        String ctxHash = hashOf(systemPrompt + "\n" + (historyText == null ? "" : historyText.trim()));
         boolean cacheEnabled = sqlVectorCacheService != null && chatBool("chat.sql_cache_enabled", true);
         double threshold = chatDouble("chat.sql_cache_similarity", 0.85D);
         if (cacheEnabled) {
@@ -354,7 +355,7 @@ public class ChatKnowledgeService {
             }
         }
         List<ChatModelClient.ModelMessage> messages = new ArrayList<>();
-        messages.add(new ChatModelClient.ModelMessage("system", com.xiongx9527.askdata.common.i18n.I18n.msg("prompt.entity.extraction")));
+        messages.add(new ChatModelClient.ModelMessage("system", systemPrompt));
         StringBuilder user = new StringBuilder();
         if (historyText != null && !historyText.trim().isEmpty()) {
             user.append("【前文问答（解析实体时请优先引用其中已出现的表名、列名与业务实体）】\n")
@@ -374,6 +375,21 @@ public class ChatKnowledgeService {
         } catch (Exception e) {
             log.info("LLM 关键词抽取失败（退化为词法命中）: {}", e.getMessage());
             return null;
+        }
+    }
+
+    /** SHA-256 指纹（避免 32 位 hashCode 碰撞导致缓存误复用）。 */
+    private static String hashOf(String text) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(64);
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(text.hashCode());
         }
     }
 
