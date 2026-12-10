@@ -15,6 +15,9 @@ askdata/askdata-server/src/main/resources/static/
 *.iml
 .DS_Store
 
+# 本地工具生成的工作目录（记忆等），不入库
+.workbuddy/
+
 # Mobile Tools for Java (J2ME)
 .mtj.tmp/
 
