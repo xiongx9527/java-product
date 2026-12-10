@@ -239,7 +239,8 @@ public class ChatQuestionService {
         StringBuilder context = new StringBuilder();
         if (dynamic != null) {
             context.append("dyn:").append(dynamic.getType()).append('|').append(dynamic.getName()).append('|')
-                    .append(dynamic.getTableSqlTemplates()).append('|').append(dynamic.getTableRules());
+                    .append(dynamic.getTableSqlTemplates()).append('|').append(dynamic.getTableRules()).append('|')
+                    .append(schemaContextBuilder.dynamicSchemaSignature(dynamic.getType(), dynamic.getConf()));
         } else {
             context.append("ds:").append(dsId).append('|')
                     .append(schemaContextBuilder.contextSchemaSignature(dsId == null ? 0L : dsId));
@@ -628,8 +629,15 @@ public class ChatQuestionService {
                         }
                     }
                 }
+                // 缓存命中时 sqlMessages 为 null：仍记一条 user(问题)，否则下一轮
+                // priorContextMessages 因无 user 消息而丢历史，导致多轮追问的上下文隔离退化。
+                List<ModelMessage> logMessages = sqlMessages;
+                if (logMessages == null) {
+                    logMessages = new ArrayList<ModelMessage>();
+                    logMessages.add(new ModelMessage("user", "【用户问题】\n" + question));
+                }
                 logOperation(currentRecordId.get(), oid, uid, OPERATE_GENERATE_SQL, sqlStart,
-                        sqlUsage, validation != null, sqlLogMessage(sqlMessages, sqlText));
+                        sqlUsage, validation != null, sqlLogMessage(logMessages, sqlText));
                 if (validation != null) {
                     emitError(writer, validation);
                     return;

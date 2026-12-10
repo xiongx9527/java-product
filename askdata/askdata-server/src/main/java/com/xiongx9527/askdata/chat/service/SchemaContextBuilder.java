@@ -656,6 +656,27 @@ public class SchemaContextBuilder {
     // ------------------------------------------------------------------
 
     /**
+     * 动态数据源的轻量 schema 签名：表名 + 注释（一次连接读元数据，不展开字段）。
+     *
+     * <p>动态源的表结构从连接实时读取、不落库，静态源的 contextSchemaSignature 不适用。
+     * 缓存命中时用它感知「动态源表结构变化」，避免命中基于旧表结构生成的 SQL。
+     * 字段级变化不做签名（需 N 次连接，代价过高；且动态源极少改字段不改表名）。</p>
+     */
+    public String dynamicSchemaSignature(com.xiongx9527.askdata.datasource.engine.DatasourceType type,
+                                         com.xiongx9527.askdata.datasource.engine.DatasourceConf conf) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            for (com.xiongx9527.askdata.datasource.engine.TableSchema t : datasourceService.tablesTransient(type, conf)) {
+                sb.append(t.getTableName()).append('|')
+                        .append(t.getTableComment() == null ? "" : t.getTableComment()).append('\n');
+            }
+        } catch (Exception e) {
+            log.info("动态源 schema 签名读取失败（退化为不含表结构）: {}", e.getMessage());
+        }
+        return sb.toString();
+    }
+
+    /**
      * SQL 缓存的轻量上下文签名：全量勾选表 + 字段（含列权限）+ 表关系，不按问题召回、不调 embedding。
      *
      * <p>用于缓存命中时替代 {@code buildSchemaText(dsId, question, matchText)}：
