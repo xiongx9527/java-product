@@ -169,6 +169,22 @@ public class EmbeddingService {
     }
 
     /**
+     * 当前 embedding 模型指纹（模型 ID + base_model + 维度），供查询向量缓存做隔离维度。
+     *
+     * <p>切换 embedding 模型（尤其维度相同但语义空间不同）时，旧缓存里的问题向量失去意义，
+     * 必须自动失效，否则会按无意义的相似度误命中旧 SQL / 旧实体。无可用模型时返回 "none"。</p>
+     */
+    public String embeddingFingerprint() {
+        Optional<ModelRef> active = modelRouter.embeddingModel();
+        if (!active.isPresent()) {
+            return "none";
+        }
+        ModelRef m = active.get();
+        return m.id + "|" + (m.baseModel == null ? "" : m.baseModel) + "|"
+                + (m.dimension == null ? "auto" : m.dimension);
+    }
+
+    /**
      * 按 payload 条件统计某类对象的真实向量条数（直接查 Qdrant REST）。
      *
      * <p>用于向用户展示「数据源/表是否已向量化」的准确状态——读的是在线向量库里的真实

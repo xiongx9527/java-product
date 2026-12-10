@@ -93,6 +93,7 @@ public class SqlVectorCacheService {
                     .eq("dsKey", dsKey == null ? "none" : dsKey)
                     .eq("modelId", modelId == null ? "default" : modelId)
                     .eq("ctxHash", ctxHash == null ? "" : ctxHash)
+                    .eq("embedTag", embeddingService.embeddingFingerprint())
                     .gt("createdAt", System.currentTimeMillis() - (ttlMs > 0 ? ttlMs : DEFAULT_TTL_MS))
                     .build();
             VectorSearchResult result = vectorStore.search(VectorSearchRequest.builder()
@@ -138,6 +139,7 @@ public class SqlVectorCacheService {
             metadata.put("dsKey", dsKey == null ? "none" : dsKey);
             metadata.put("modelId", modelId == null ? "default" : modelId);
             metadata.put("ctxHash", ctxHash == null ? "" : ctxHash);
+            metadata.put("embedTag", embeddingService.embeddingFingerprint());
             metadata.put("question", question);
             metadata.put(valueKey, value);
             long now = System.currentTimeMillis();
@@ -193,6 +195,23 @@ public class SqlVectorCacheService {
             log.info("SQL 向量缓存清理（数据源删除）: oid={}, dsKey={}", oid, datasourceKey);
         } catch (Exception e) {
             log.info("SQL 向量缓存清理失败（数据源删除，忽略）: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 删除全部查询向量缓存集合（SQL + 关键词）。换 embedding 模型 / 全量重建时调用：
+     * 旧向量与新模型语义空间不一致，必须整体作废重建。集合不存在时忽略。
+     */
+    public void dropCacheCollections() {
+        if (vectorStore == null) {
+            return;
+        }
+        for (String suffix : new String[] {COLLECTION_SUFFIX, KW_COLLECTION_SUFFIX}) {
+            try {
+                vectorStore.dropCollection(collectionOf(suffix));
+            } catch (Exception e) {
+                log.info("查询向量缓存集合清理失败（忽略）: {} - {}", suffix, e.getMessage());
+            }
         }
     }
 

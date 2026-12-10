@@ -88,6 +88,14 @@ public class EmbeddingIndexService implements ApplicationRunner {
         this.embeddingService = embeddingService;
     }
 
+    /** Spring 装配：全量重建时一并清空查询向量缓存（直接构造的单测可缺省）。 */
+    private com.xiongx9527.askdata.chat.service.SqlVectorCacheService sqlVectorCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSqlVectorCacheService(com.xiongx9527.askdata.chat.service.SqlVectorCacheService svc) {
+        this.sqlVectorCacheService = svc;
+    }
+
     /** Spring 装配：取当前登录用户以记录操作人（直接构造的单测可缺省）。 */
     private CurrentUserService currentUserService;
 
@@ -382,6 +390,11 @@ public class EmbeddingIndexService implements ApplicationRunner {
                 embeddingService.resetCollections();
             } else {
                 log.warn("未注入 EmbeddingService，本次重建不清理旧集合（维度变化时会写入失败）");
+            }
+            // 查询向量缓存（SQL/关键词）不在 WRITABLE_TABLES 内，需单独清理：
+            // 换 embedding 模型后旧问题向量语义空间失效，留着会导致误命中。
+            if (sqlVectorCacheService != null) {
+                sqlVectorCacheService.dropCacheCollections();
             }
         }
         if (MODE_FULL.equals(mode)) {
